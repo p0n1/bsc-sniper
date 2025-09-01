@@ -27,7 +27,7 @@ func main() {
 	var (
 		wsURL      = getenvDefault("WS_URL", "")
 		rpcURL     = getenvDefault("RPC_URL", "")
-		builderURL = getenvDefault("BUILDER_URL", "")
+		builderURL = getenvDefault("BUILDER_URL", "https://puissant-builder.48.club")
 		v2Routers  = getenvDefault("PCS_V2_ROUTERS", "")
 		v3NPMs     = getenvDefault("PCS_V3_NPMS", "")
 		v3Routers  = getenvDefault("PCS_V3_ROUTERS", "")
@@ -171,7 +171,7 @@ func sendTestBundle(ctx context.Context, rpcURL, builderURL, privKeyHex, toAddrS
 		return err
 	}
 
-	fmt.Println(bundleHash)
+	gethlog.Info("sent test bundle", "bundleHash", bundleHash)
 	return nil
 }
 
