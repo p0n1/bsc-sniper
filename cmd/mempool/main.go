@@ -17,6 +17,8 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	gethlog "github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rpc"
+
+	"github.com/tam/bsc-sniper/internal/detector"
 )
 
 // Minimal mempool monitor for BSC/BSC-like chains using go-ethereum v1.16.2.
@@ -25,6 +27,14 @@ import (
 func main() {
 	wsURL := getenvDefault("WS_URL", "")
 	flag.StringVar(&wsURL, "ws", wsURL, "WebSocket endpoint, e.g. wss://bsc-node.example/ws")
+
+	// Detector configs (comma-separated lists of addresses)
+	v2Routers := getenvDefault("PCS_V2_ROUTERS", "")
+	v3NPMs := getenvDefault("PCS_V3_NPMS", "")
+	v3Routers := getenvDefault("PCS_V3_ROUTERS", "")
+	flag.StringVar(&v2Routers, "pcs.v2.routers", v2Routers, "CSV of PCS V2 router addresses to allow for liquidity detection")
+	flag.StringVar(&v3NPMs, "pcs.v3.npms", v3NPMs, "CSV of PCS V3 NonfungiblePositionManager addresses")
+	flag.StringVar(&v3Routers, "pcs.v3.routers", v3Routers, "CSV of PCS V3 router addresses (not used for liquidity, reserved)")
 
 	logLevel := getenvDefault("LOG_LEVEL", "info")
 	logFormat := getenvDefault("LOG_FORMAT", "text")
@@ -51,6 +61,8 @@ func main() {
 	gethCl := gethclient.New(rpcClient)
 
 	gethlog.Info("connected", "ws", wsURL)
+
+	liqDetector := detector.NewMultiDetector(v2Routers, v3NPMs, v3Routers)
 
 	// Subscribe to pending transactions (Geth-specific). This streams tx hashes.
 	pendingHashesCh := make(chan common.Hash, 2048)
@@ -97,16 +109,37 @@ func main() {
 			gethlog.Error("logs sub error", "err", err)
 			return
 		case h := <-pendingHashesCh:
-			// Minimal: print the hash. Optionally fetch details if needed.
-			gethlog.Debug("pending tx", "hash", h)
+			// Fetch transaction details to run detector
+			tx, isPending, err := ethCl.TransactionByHash(ctx, h)
+			if err == nil && tx != nil {
+				var fromPtr *common.Address
+				// Try to recover sender using the latest signer for this chain.
+				// Some nodes may return chainID=0 for pending tx; guard to avoid panic.
+				if cid := tx.ChainId(); cid != nil && cid.Sign() > 0 {
+					if signer := types.LatestSignerForChainID(cid); signer != nil {
+						if from, err := types.Sender(signer, tx); err == nil {
+							fromPtr = &from
+						}
+					}
+				}
+				if evt, ok := liqDetector.FromPendingTx(ctx, tx, fromPtr); ok {
+					gethlog.Info("detected liquidity add (tx)", "ver", evt.Version, "tx", evt.TxHash, "isPending", isPending)
+				} else {
+					gethlog.Info("pending tx", "hash", h, "isPending", isPending)
+				}
+			} else {
+				gethlog.Debug("pending tx", "hash", h, "isPending", isPending)
+			}
 		case lg := <-logsCh:
-			// Note: Depending on the node, these may include pending and/or mined logs.
-			// You can distinguish by checking BlockNumber==0 or Removed flag on reorgs.
+			if evt, ok := liqDetector.FromLog(ctx, lg); ok {
+				gethlog.Info("detected liquidity add (log)", "ver", evt.Version, "tx", evt.TxHash, "addr", lg.Address)
+				continue
+			}
 			pendingHint := ""
 			if lg.BlockNumber == 0 {
 				pendingHint = "(pending)"
 			}
-			gethlog.Info("log", "tx", lg.TxHash, "addr", lg.Address, "topics", len(lg.Topics), "bn", lg.BlockNumber, "hint", pendingHint)
+			gethlog.Debug("log", "tx", lg.TxHash, "addr", lg.Address, "topics", len(lg.Topics), "bn", lg.BlockNumber, "hint", pendingHint)
 		case <-ticker.C:
 			// Keep-alive tick for visibility
 			head, err := ethCl.BlockNumber(ctx)
