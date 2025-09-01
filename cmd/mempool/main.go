@@ -3,8 +3,7 @@ package main
 import (
 	"context"
 	"flag"
-	"fmt"
-	"log"
+	"math/big"
 	"os"
 	"os/signal"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
+	gethlog "github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rpc"
 )
 
@@ -25,10 +25,17 @@ import (
 func main() {
 	wsURL := getenvDefault("WS_URL", "")
 	flag.StringVar(&wsURL, "ws", wsURL, "WebSocket endpoint, e.g. wss://bsc-node.example/ws")
+
+	logLevel := getenvDefault("LOG_LEVEL", "info")
+	logFormat := getenvDefault("LOG_FORMAT", "text")
+	flag.StringVar(&logLevel, "log-level", logLevel, "log level: trace|debug|info|warn|error|crit")
+	flag.StringVar(&logFormat, "log-format", logFormat, "log format: text|json")
 	flag.Parse()
 
+	setupLogger(logLevel, logFormat)
+
 	if strings.TrimSpace(wsURL) == "" {
-		log.Fatalf("WS URL is required. Provide WS_URL env or -ws flag")
+		gethlog.Crit("missing ws url", "hint", "Provide WS_URL env or -ws flag")
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -36,20 +43,20 @@ func main() {
 
 	rpcClient, err := rpc.DialContext(ctx, wsURL)
 	if err != nil {
-		log.Fatalf("failed to connect ws: %v", err)
+		gethlog.Crit("failed to connect ws", "err", err)
 	}
 	defer rpcClient.Close()
 
 	ethCl := ethclient.NewClient(rpcClient)
 	gethCl := gethclient.New(rpcClient)
 
-	log.Printf("connected to %s", wsURL)
+	gethlog.Info("connected", "ws", wsURL)
 
 	// Subscribe to pending transactions (Geth-specific). This streams tx hashes.
 	pendingHashesCh := make(chan common.Hash, 2048)
 	pendingSub, err := gethCl.SubscribePendingTransactions(ctx, pendingHashesCh)
 	if err != nil {
-		log.Fatalf("subscribe pending txs error: %v", err)
+		gethlog.Crit("subscribe pending txs error", "err", err)
 	}
 	defer pendingSub.Unsubscribe()
 
@@ -59,10 +66,11 @@ func main() {
 	query := ethereum.FilterQuery{
 		Addresses: []common.Address{},
 		Topics:    [][]common.Hash{},
+		ToBlock:   big.NewInt(rpc.PendingBlockNumber.Int64()), // TODO: local geth bsc node doesn't support pending block number
 	}
 	logsSub, err := ethCl.SubscribeFilterLogs(ctx, query, logsCh)
 	if err != nil {
-		log.Fatalf("subscribe logs error: %v", err)
+		gethlog.Crit("subscribe logs error", "err", err)
 	}
 	defer logsSub.Unsubscribe()
 
@@ -77,20 +85,20 @@ func main() {
 	for {
 		select {
 		case <-ctx.Done():
-			log.Printf("context cancelled")
+			gethlog.Warn("context cancelled")
 			return
 		case sig := <-sigCh:
-			log.Printf("signal received: %v", sig)
+			gethlog.Info("signal received", "signal", sig)
 			return
 		case err := <-pendingSub.Err():
-			log.Printf("pending tx sub error: %v", err)
+			gethlog.Error("pending tx sub error", "err", err)
 			return
 		case err := <-logsSub.Err():
-			log.Printf("logs sub error: %v", err)
+			gethlog.Error("logs sub error", "err", err)
 			return
 		case h := <-pendingHashesCh:
 			// Minimal: print the hash. Optionally fetch details if needed.
-			log.Printf("pending tx %s", h.Hex())
+			gethlog.Debug("pending tx", "hash", h)
 		case lg := <-logsCh:
 			// Note: Depending on the node, these may include pending and/or mined logs.
 			// You can distinguish by checking BlockNumber==0 or Removed flag on reorgs.
@@ -98,12 +106,12 @@ func main() {
 			if lg.BlockNumber == 0 {
 				pendingHint = "(pending)"
 			}
-			log.Printf("log %s addr=%s topics=%d bn=%d %s", lg.TxHash.Hex(), lg.Address.Hex(), len(lg.Topics), lg.BlockNumber, pendingHint)
+			gethlog.Info("log", "tx", lg.TxHash, "addr", lg.Address, "topics", len(lg.Topics), "bn", lg.BlockNumber, "hint", pendingHint)
 		case <-ticker.C:
 			// Keep-alive tick for visibility
 			head, err := ethCl.BlockNumber(ctx)
 			if err == nil {
-				fmt.Printf("heartbeat: head=%d\n", head)
+				gethlog.Debug("heartbeat", "head", head)
 			}
 		}
 	}
@@ -115,4 +123,26 @@ func getenvDefault(key, def string) string {
 		return def
 	}
 	return v
+}
+
+func setupLogger(level, format string) {
+	lvl := gethlog.LevelInfo
+	switch strings.ToLower(level) {
+	case "trace":
+		lvl = gethlog.LevelTrace
+	case "debug":
+		lvl = gethlog.LevelDebug
+	case "warn", "warning":
+		lvl = gethlog.LevelWarn
+	case "error", "err":
+		lvl = gethlog.LevelError
+	case "crit":
+		lvl = gethlog.LevelCrit
+	}
+
+	var handler = gethlog.LogfmtHandlerWithLevel(os.Stdout, lvl)
+	if strings.ToLower(format) == "json" {
+		handler = gethlog.JSONHandlerWithLevel(os.Stdout, lvl)
+	}
+	gethlog.SetDefault(gethlog.NewLogger(handler))
 }
