@@ -309,7 +309,7 @@ func parseConfig() *Config {
 		V3Fee:                     getenvUint64Default("V3_FEE", 500),
 		TipWei:                    getenvDefault("TIP_WEI", "10000"),
 		UseAutoUnder:              getenvBoolDefault("USE_AUTO_UNDER", true),
-		TargetMaxInPerOutPriceX18: getenvDefault("TARGET_MAX_IN_PER_OUT_PRICE_X18", "1200000000000000"),
+		TargetMaxInPerOutPriceX18: getenvDefault("TARGET_MAX_IN_PER_OUT_PRICE_X18", "1200000000000000"), // TODO: prod value
 		MaxIterations:             getenvUint64Default("MAX_ITERATIONS", 0),
 	}
 
@@ -467,8 +467,9 @@ func buildSniperBuyRaw(ctx context.Context, ethCl *ethclient.Client, cfg *Config
 
 	to := gethcommon.HexToAddress(cfg.ExecutorAddr)
 	deadline := big.NewInt(time.Now().Add(3 * time.Minute).Unix())
-	recipient := fromAddr   // receive bought token to our EOA by default
-	builderAddr := fromAddr // tip ourselves by default in tests TODO: use real one
+	recipient := fromAddr // receive bought token to our EOA by default
+	// builderAddr := fromAddr // tip ourselves by default in tests TODO: use real one
+	builderAddr := gethcommon.HexToAddress("0x4848489f0b2BEdd788c696e2D79b6b69D7484848")
 
 	type v3SingleParams struct {
 		TokenIn           gethcommon.Address `abi:"tokenIn"`
