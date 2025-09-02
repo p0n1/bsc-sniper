@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"flag"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -25,19 +27,21 @@ import (
 func main() {
 	// Flags
 	var (
-		wsURL      = getenvDefault("WS_URL", "")
-		rpcURL     = getenvDefault("RPC_URL", "")
-		builderURL = getenvDefault("BUILDER_URL", "https://puissant-builder.48.club")
-		v2Routers  = getenvDefault("PCS_V2_ROUTERS", "")
-		v3NPMs     = getenvDefault("PCS_V3_NPMS", "")
-		v3Routers  = getenvDefault("PCS_V3_ROUTERS", "")
-		testTo     = getenvDefault("TEST_TO", "")
-		testValue  = getenvDefault("TEST_VALUE_WEI", "0")
-		privKeyHex = getenvDefault("PRIVATE_KEY", "")
-		chainID    = getenvUint64Default("CHAIN_ID", 56)
-		sendTest   = getenvBoolDefault("SEND_TEST", false)
-		logLevel   = getenvDefault("LOG_LEVEL", "info")
-		logFormat  = getenvDefault("LOG_FORMAT", "text")
+		wsURL          = getenvDefault("WS_URL", "")
+		rpcURL         = getenvDefault("RPC_URL", "")
+		builderURL     = getenvDefault("BUILDER_URL", "https://puissant-builder.48.club")
+		v2Routers      = getenvDefault("PCS_V2_ROUTERS", "")
+		v3NPMs         = getenvDefault("PCS_V3_NPMS", "")
+		v3Routers      = getenvDefault("PCS_V3_ROUTERS", "")
+		testTo         = getenvDefault("TEST_TO", "")
+		testValue      = getenvDefault("TEST_VALUE_WEI", "0")
+		privKeyHex     = getenvDefault("PRIVATE_KEY", "")
+		spKeyHex       = getenvDefault("SP_PRIVATE_KEY", "")
+		chainID        = getenvUint64Default("CHAIN_ID", 56)
+		sendTest       = getenvBoolDefault("SEND_TEST", false)
+		bundleOnDetect = getenvBoolDefault("BUNDLE_ON_DETECT", true)
+		logLevel       = getenvDefault("LOG_LEVEL", "info")
+		logFormat      = getenvDefault("LOG_FORMAT", "text")
 	)
 
 	flag.StringVar(&wsURL, "ws", wsURL, "WebSocket endpoint for mempool watcher")
@@ -49,16 +53,109 @@ func main() {
 	flag.StringVar(&testTo, "test.to", testTo, "Recipient for test transfer")
 	flag.StringVar(&testValue, "test.value", testValue, "Wei amount for test transfer")
 	flag.StringVar(&privKeyHex, "key", privKeyHex, "Private key for signing test transfer")
+	flag.StringVar(&spKeyHex, "sp.key", spKeyHex, "48SoulPoint member private key (optional)")
 	flag.Uint64Var(&chainID, "chain", chainID, "Chain ID for signing (56 mainnet)")
 	flag.BoolVar(&sendTest, "send-test", sendTest, "If true, send a test transfer via bundle on startup")
+	flag.BoolVar(&bundleOnDetect, "bundle-on-detect", bundleOnDetect, "If true, on detected target tx, send [target, test] bundle")
 	flag.StringVar(&logLevel, "log-level", logLevel, "log level: trace|debug|info|warn|error|crit")
 	flag.StringVar(&logFormat, "log-format", logFormat, "log format: text|json")
 	flag.Parse()
+
+	// Populate defaults for PCS addresses when not provided
+	if strings.TrimSpace(v2Routers) == "" {
+		v2Routers = defaultPCSV2RoutersCSV(chainID)
+	}
+	if strings.TrimSpace(v3NPMs) == "" || strings.TrimSpace(v3Routers) == "" {
+		defNPM, defRouter := defaultPCSV3CSV(chainID)
+		if strings.TrimSpace(v3NPMs) == "" {
+			v3NPMs = defNPM
+		}
+		if strings.TrimSpace(v3Routers) == "" {
+			v3Routers = defRouter
+		}
+	}
 
 	setupLogger(logLevel, logFormat)
 
 	if strings.TrimSpace(wsURL) == "" {
 		gethlog.Crit("missing WS_URL/-ws for mempool watcher")
+	}
+
+	// Create HTTP client for tx building and fetching target txs
+	ethCl, err := ethclient.DialContext(context.Background(), rpcURL)
+	if err != nil {
+		gethlog.Crit("connect rpc", "err", err)
+	}
+	defer ethCl.Close()
+
+	// Builder client
+	builder := executor.NewClient(builderURL)
+
+	// Dedup map for target tx hashes
+	var sentOnce sync.Map
+
+	// Handler to react on target detections
+	handler := func(ctx context.Context, txHash gethcommon.Hash, tx *gethtypes.Transaction, source string) {
+		if !bundleOnDetect {
+			return
+		}
+		if strings.TrimSpace(privKeyHex) == "" || strings.TrimSpace(testTo) == "" || strings.TrimSpace(rpcURL) == "" {
+			gethlog.Warn("bundle-on-detect skipped: missing PRIVATE_KEY/TEST_TO/RPC_URL")
+			return
+		}
+		if _, loaded := sentOnce.LoadOrStore(txHash, struct{}{}); loaded {
+			return
+		}
+
+		// Ensure we have the target tx object
+		if tx == nil {
+			var err error
+			tx, _, err = ethCl.TransactionByHash(ctx, txHash)
+			if err != nil || tx == nil {
+				gethlog.Warn("fetch target tx failed", "hash", txHash, "err", err)
+				return
+			}
+		}
+
+		// Marshal target tx raw
+		rawTarget, err := tx.MarshalBinary()
+		if err != nil {
+			gethlog.Warn("marshal target tx failed", "hash", txHash, "err", err)
+			return
+		}
+		rawTargetHex := "0x" + strings.ToLower(hex.EncodeToString(rawTarget))
+
+		// Build our transfer raw
+		rawSelfHex, head, selfTx, err := buildTransferRaw(ctx, ethCl, chainID, privKeyHex, testTo, testValue)
+		if err != nil {
+			gethlog.Warn("build transfer failed", "err", err)
+			return
+		}
+
+		// Prepare 48SP signature if provided
+		var opt48sp []executor.Option
+		if strings.TrimSpace(spKeyHex) != "" {
+			if sig, err := compute48SPSignature([]*gethtypes.Transaction{tx, selfTx}, spKeyHex); err == nil {
+				opt48sp = append(opt48sp, executor.With48SoulPointSign(sig))
+			} else {
+				gethlog.Warn("compute 48sp signature failed", "err", err)
+			}
+		}
+
+		// Submit bundle [target, self]
+		maxBlock := head + 100
+		maxTs := uint64(time.Now().Add(10 * time.Minute).Unix())
+		opts := []executor.Option{
+			executor.WithMaxBlockNumber(maxBlock),
+			executor.WithMaxTimestamp(maxTs),
+		}
+		opts = append(opts, opt48sp...)
+		bundleHash, err := builder.SendBundle(ctx, []string{rawTargetHex, rawSelfHex}, opts...)
+		if err != nil {
+			gethlog.Warn("send bundle on detect failed", "err", err, "tx", txHash)
+			return
+		}
+		gethlog.Info("sent bundle on detect", "source", source, "target", txHash, "bundleHash", bundleHash)
 	}
 
 	// Create watcher
@@ -67,6 +164,7 @@ func main() {
 		PCSV2Routers: v2Routers,
 		PCSV3NPMs:    v3NPMs,
 		PCSV3Routers: v3Routers,
+		Handler:      handler,
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -78,7 +176,7 @@ func main() {
 
 	// Optionally send a test transfer bundle at startup.
 	if sendTest {
-		if err := sendTestBundle(ctx, rpcURL, builderURL, privKeyHex, testTo, testValue, chainID); err != nil {
+		if err := sendTestBundle(ctx, rpcURL, builderURL, privKeyHex, spKeyHex, testTo, testValue, chainID); err != nil {
 			gethlog.Error("send test bundle failed", "err", err)
 		}
 	}
@@ -97,7 +195,7 @@ func main() {
 	time.Sleep(200 * time.Millisecond)
 }
 
-func sendTestBundle(ctx context.Context, rpcURL, builderURL, privKeyHex, toAddrStr, valueWeiStr string, chainID uint64) error {
+func sendTestBundle(ctx context.Context, rpcURL, builderURL, privKeyHex, spKeyHex, toAddrStr, valueWeiStr string, chainID uint64) error {
 	if strings.TrimSpace(rpcURL) == "" || strings.TrimSpace(builderURL) == "" || strings.TrimSpace(privKeyHex) == "" || strings.TrimSpace(toAddrStr) == "" {
 		return fmt.Errorf("missing rpc/builder/key/to for test bundle")
 	}
@@ -163,16 +261,128 @@ func sendTestBundle(ctx context.Context, rpcURL, builderURL, privKeyHex, toAddrS
 	builder := executor.NewClient(builderURL)
 	maxBlock := head + 100
 	maxTs := uint64(time.Now().Add(10 * time.Minute).Unix())
-	bundleHash, err := builder.SendBundle(ctx, []string{rawHex},
+	opts := []executor.Option{
 		executor.WithMaxBlockNumber(maxBlock),
 		executor.WithMaxTimestamp(maxTs),
-	)
+	}
+	if strings.TrimSpace(spKeyHex) != "" {
+		if sig, err := compute48SPSignature([]*gethtypes.Transaction{signedTx}, spKeyHex); err == nil {
+			opts = append(opts, executor.With48SoulPointSign(sig))
+		} else {
+			gethlog.Warn("compute 48sp signature failed", "err", err)
+		}
+	}
+	bundleHash, err := builder.SendBundle(ctx, []string{rawHex}, opts...)
 	if err != nil {
 		return err
 	}
 
 	gethlog.Info("sent test bundle", "bundleHash", bundleHash)
 	return nil
+}
+
+// buildTransferRaw builds and signs a legacy transfer and returns the raw hex and current head.
+func buildTransferRaw(ctx context.Context, ethCl *ethclient.Client, chainID uint64, privKeyHex, toAddrStr, valueWeiStr string) (string, uint64, *gethtypes.Transaction, error) {
+	if !strings.HasPrefix(privKeyHex, "0x") {
+		privKeyHex = "0x" + privKeyHex
+	}
+
+	toAddr := gethcommon.HexToAddress(toAddrStr)
+	valueWei, ok := new(big.Int).SetString(valueWeiStr, 10)
+	if !ok {
+		return "", 0, nil, fmt.Errorf("invalid value wei")
+	}
+
+	signer := gethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID))
+	pk, err := crypto.HexToECDSA(strings.TrimPrefix(privKeyHex, "0x"))
+	if err != nil {
+		return "", 0, nil, err
+	}
+
+	fromAddr := crypto.PubkeyToAddress(pk.PublicKey)
+	nonce, err := ethCl.PendingNonceAt(ctx, fromAddr)
+	if err != nil {
+		return "", 0, nil, err
+	}
+
+	gasPrice, err := ethCl.SuggestGasPrice(ctx)
+	if err != nil {
+		return "", 0, nil, err
+	}
+
+	head, err := ethCl.BlockNumber(ctx)
+	if err != nil {
+		return "", 0, nil, err
+	}
+
+	tx := gethtypes.NewTx(&gethtypes.LegacyTx{
+		Nonce:    nonce,
+		To:       &toAddr,
+		Value:    valueWei,
+		Gas:      21000,
+		GasPrice: gasPrice,
+		Data:     nil,
+	})
+
+	signedTx, err := gethtypes.SignTx(tx, signer, pk)
+	if err != nil {
+		return "", 0, nil, err
+	}
+
+	raw, err := signedTx.MarshalBinary()
+	if err != nil {
+		return "", 0, nil, err
+	}
+
+	return "0x" + strings.ToLower(hex.EncodeToString(raw)), head, signedTx, nil
+}
+
+// compute48SPSignature computes the 48SoulPoint signature over the ordered tx hashes.
+func compute48SPSignature(txs []*gethtypes.Transaction, prvKeyHex string) (string, error) {
+	if !strings.HasPrefix(prvKeyHex, "0x") {
+		prvKeyHex = "0x" + prvKeyHex
+	}
+	prv, err := crypto.HexToECDSA(strings.TrimPrefix(prvKeyHex, "0x"))
+	if err != nil {
+		return "", err
+	}
+	var buf bytes.Buffer
+	buf.Grow(len(txs) * 32)
+	for _, tx := range txs {
+		if tx == nil {
+			continue
+		}
+		buf.Write(tx.Hash().Bytes())
+	}
+	sig, err := crypto.Sign(crypto.Keccak256(buf.Bytes()), prv)
+	if err != nil {
+		return "", err
+	}
+	return "0x" + strings.ToLower(hex.EncodeToString(sig)), nil
+}
+
+// defaultPCSV2RoutersCSV returns CSV of known PancakeSwap V2 router addresses for a chain.
+func defaultPCSV2RoutersCSV(chainID uint64) string {
+	// BSC mainnet
+	if chainID == 56 {
+		return "0x10ED43C718714eb63d5aA57B78B54704E256024E"
+	}
+	// BSC testnet
+	if chainID == 97 {
+		return "0x9Ac64Cc6e4415144C455BD8E4837Fea55603e5c3"
+	}
+	return ""
+}
+
+// defaultPCSV3CSV returns CSVs for NPM and Router for a chain.
+func defaultPCSV3CSV(chainID uint64) (string, string) {
+	// BSC mainnet defaults commonly used by Pancake V3 deployments
+	if chainID == 56 {
+		// NonfungiblePositionManager and V3 Router addresses
+		return "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364", "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364"
+	}
+	// Unknown/varies on testnet; keep empty to force explicit config
+	return "", ""
 }
 
 func getenvDefault(key, def string) string {
