@@ -135,3 +135,5 @@ func WithRevertingTxHashes(h []string) Option {
 }
 func WithNoMerge(no bool) Option            { return func(o *Options) { o.NoMerge = &no } }
 func With48SoulPointSign(sig string) Option { return func(o *Options) { o.Sign48sp = sig } }
+
+
