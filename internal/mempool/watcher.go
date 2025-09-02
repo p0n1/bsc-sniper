@@ -172,7 +172,7 @@ func (w *Watcher) txWorker(ctx context.Context, id int, jobs <-chan *types.Trans
 
 			if evt, ok := w.detector.FromPendingTx(ctx, tx, fromPtr); ok {
 				atomic.AddUint64(&w.detected, 1)
-				gethlog.Info("detected liquidity add (tx)", "ver", evt.Version, "tx", evt.TxHash, "txWorker", id, "durMs", time.Since(start).Milliseconds())
+				gethlog.Info("detected liquidity add (tx)", "ver", evt.Version, "tx", evt.TxHash, "txWorker", id, "durMicros", time.Since(start).Microseconds())
 				if w.handler != nil {
 					w.handler(ctx, tx.Hash(), tx, "pending_tx")
 				}
