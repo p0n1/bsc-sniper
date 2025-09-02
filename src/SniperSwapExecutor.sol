@@ -49,11 +49,12 @@ interface IPancakeV3Router {
 
 /// @notice Minimal PancakeSwap V3 QuoterV2 interface for on-chain quoting
 interface IQuoterV2 {
+    // Seems not same with Uniswap
     struct QuoteExactInputSingleParams {
         address tokenIn;
         address tokenOut;
-        uint24 fee;
         uint256 amountIn;
+        uint24 fee;
         uint160 sqrtPriceLimitX96;
     }
 
@@ -226,6 +227,44 @@ contract SniperSwapExecutor is Ownable {
         uint256 maxIterations; // 0 -> default 12
     }
 
+    /// @notice Internal helper to binary search the maximum amountIn meeting the target price.
+    /// @dev Uses on-chain QuoterV2 with the provided tokenIn balance as the upper bound.
+    /// @return bestIn The maximum acceptable amountIn under the target price
+    /// @return bestOut The quoted amountOut corresponding to bestIn
+    function _findMaxBuyableUnderPrice(V3AutoUnderPriceParams calldata p, uint256 balanceIn)
+        internal
+        returns (uint256 bestIn, uint256 bestOut)
+    {
+        uint256 iterations = p.maxIterations == 0 ? 12 : p.maxIterations;
+        uint256 low = 0;
+        uint256 high = balanceIn;
+        bestIn = 0;
+        bestOut = 0;
+
+        for (uint256 i = 0; i < iterations && low < high; i++) {
+            uint256 mid = (low + high + 1) / 2; // upper mid to ensure progress
+
+            IQuoterV2.QuoteExactInputSingleParams memory q = IQuoterV2.QuoteExactInputSingleParams({
+                tokenIn: p.tokenIn,
+                tokenOut: p.tokenOut,
+                fee: p.fee,
+                amountIn: mid,
+                sqrtPriceLimitX96: p.sqrtPriceLimitX96
+            });
+
+            (uint256 quotedOut,,,) = IQuoterV2(QUOTER_V2).quoteExactInputSingle(q);
+
+            if (quotedOut > 0 && mid * 1e18 <= p.targetMaxInPerOutPriceX18 * quotedOut) {
+                bestIn = mid;
+                bestOut = quotedOut;
+                low = mid;
+            } else {
+                if (mid == 0) break;
+                high = mid - 1;
+            }
+        }
+    }
+
     /// @notice Buys as much tokenOut as possible such that average execution price <= target price.
     /// @dev Uses on-chain QuoterV2 and the contract's full balance of tokenIn as budget.
     /// @return amountOut The actual amountOut received from router
@@ -242,36 +281,7 @@ contract SniperSwapExecutor is Ownable {
         uint256 balanceIn = IERC20(p.tokenIn).balanceOf(address(this));
         require(balanceIn > 0, "NoBalance");
 
-        uint256 iterations = p.maxIterations == 0 ? 12 : p.maxIterations;
-        uint256 low = 0;
-        uint256 high = balanceIn;
-        uint256 bestIn = 0;
-        uint256 bestOut = 0;
-
-        for (uint256 i = 0; i < iterations && low < high; i++) {
-            uint256 mid = (low + high + 1) / 2; // upper mid to ensure progress
-
-            IQuoterV2.QuoteExactInputSingleParams memory q = IQuoterV2.QuoteExactInputSingleParams({
-                tokenIn: p.tokenIn,
-                tokenOut: p.tokenOut,
-                fee: p.fee,
-                amountIn: mid,
-                sqrtPriceLimitX96: p.sqrtPriceLimitX96
-            });
-
-            (uint256 quotedOut,, ,) = IQuoterV2(QUOTER_V2).quoteExactInputSingle(q);
-
-            // Accept if mid/quotedOut <= target (compare as mid * 1e18 <= target * quotedOut)
-            if (quotedOut > 0 && mid * 1e18 <= p.targetMaxInPerOutPriceX18 * quotedOut) {
-                bestIn = mid;
-                bestOut = quotedOut;
-                low = mid;
-            } else {
-                // Too expensive; decrease amountIn
-                if (mid == 0) break;
-                high = mid - 1;
-            }
-        }
+        (uint256 bestIn, uint256 bestOut) = _findMaxBuyableUnderPrice(p, balanceIn);
 
         require(bestIn > 0 && bestIn <= balanceIn, "NoBuyableAmount");
 

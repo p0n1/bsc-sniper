@@ -3,9 +3,7 @@ pragma solidity ^0.8.13;
 
 import {Script} from "lib/forge-std/src/Script.sol";
 import {console2 as console} from "lib/forge-std/src/console2.sol";
-import {IERC20} from "lib/forge-std/src/interfaces/IERC20.sol";
-
-import {SniperSwapExecutor, IWETH} from "../src/SniperSwapExecutor.sol";
+import {SniperSwapExecutor} from "../src/SniperSwapExecutor.sol";
 
 /// @dev Executes a V2 and V3 test swap WBNB -> USDT using deployed SniperSwapExecutor on BSC mainnet
 contract TestSwapSniper is Script {
