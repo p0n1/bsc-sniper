@@ -41,11 +41,16 @@ func main() {
 	}
 	defer ethCl.Close()
 
-	// Builder client
-	builder := executor.NewClient(cfg.BuilderURL)
+	// Builder clients: Puissant + optional BlockRazor, wrapped in MultiSender
+	puissant := executor.NewPuissantClient(cfg.BuilderURL)
+	var sender executor.Sender = puissant
+	if strings.TrimSpace(cfg.BlockRazorURL) != "" {
+		br := executor.NewBlockRazorClient(cfg.BlockRazorURL, cfg.BlockRazorToken)
+		sender = executor.NewMultiSender(puissant, br)
+	}
 
 	// Handler to react on target detections
-	handler := createDetectionHandler(cfg, ethCl, builder)
+	handler := createDetectionHandler(cfg, ethCl, sender)
 
 	// Create watcher
 	watcher := mempool.NewWatcher(mempool.Options{
@@ -67,7 +72,7 @@ func main() {
 
 	// Optionally send a test transfer bundle at startup.
 	if cfg.SendTest {
-		if err := sendTestBundle(ctx, cfg.RPCURL, cfg.BuilderURL, cfg.PrivKeyHex, cfg.SPKeyHex, cfg.TestTo, cfg.TestValue, cfg.ChainID); err != nil {
+		if err := sendTestBundle(ctx, cfg.RPCURL, sender, cfg.PrivKeyHex, cfg.SPKeyHex, cfg.TestTo, cfg.TestValue, cfg.ChainID); err != nil {
 			gethlog.Error("send test bundle failed", "err", err)
 		}
 	}
@@ -86,9 +91,9 @@ func main() {
 	time.Sleep(200 * time.Millisecond)
 }
 
-func sendTestBundle(ctx context.Context, rpcURL, builderURL, privKeyHex, spKeyHex, toAddrStr, valueWeiStr string, chainID uint64) error {
-	if strings.TrimSpace(rpcURL) == "" || strings.TrimSpace(builderURL) == "" || strings.TrimSpace(privKeyHex) == "" || strings.TrimSpace(toAddrStr) == "" {
-		return fmt.Errorf("missing rpc/builder/key/to for test bundle")
+func sendTestBundle(ctx context.Context, rpcURL string, sender executor.Sender, privKeyHex, spKeyHex, toAddrStr, valueWeiStr string, chainID uint64) error {
+	if strings.TrimSpace(rpcURL) == "" || strings.TrimSpace(privKeyHex) == "" || strings.TrimSpace(toAddrStr) == "" {
+		return fmt.Errorf("missing rpc/key/to for test bundle")
 	}
 
 	if !strings.HasPrefix(privKeyHex, "0x") {
@@ -149,9 +154,8 @@ func sendTestBundle(ctx context.Context, rpcURL, builderURL, privKeyHex, spKeyHe
 	}
 	rawHex := "0x" + strings.ToLower(hex.EncodeToString(raw))
 
-	builder := executor.NewClient(builderURL)
 	maxBlock := head + 100
-	maxTs := uint64(time.Now().Add(10 * time.Minute).Unix())
+	maxTs := uint64(time.Now().Add(4 * time.Minute).Unix())
 	opts := []executor.Option{
 		executor.WithMaxBlockNumber(maxBlock),
 		executor.WithMaxTimestamp(maxTs),
@@ -163,7 +167,7 @@ func sendTestBundle(ctx context.Context, rpcURL, builderURL, privKeyHex, spKeyHe
 			gethlog.Warn("compute 48sp signature failed", "err", err)
 		}
 	}
-	bundleHash, err := builder.SendBundle(ctx, []string{rawHex}, opts...)
+	bundleHash, err := sender.SendBundle(ctx, []string{rawHex}, opts...)
 	if err != nil {
 		return err
 	}
@@ -272,6 +276,10 @@ type Config struct {
 	WorkerCount    int
 	WorkerQueue    int
 
+	// BlockRazor builder
+	BlockRazorURL   string
+	BlockRazorToken string
+
 	// Sniper executor + swap params (flexible; keep test defaults externally)
 	ExecutorAddr              string
 	TokenIn                   string
@@ -299,6 +307,8 @@ func parseConfig() *Config {
 		ChainID:                   getenvUint64Default("CHAIN_ID", 56),
 		SendTest:                  getenvBoolDefault("SEND_TEST", false),
 		BundleOnDetect:            getenvBoolDefault("BUNDLE_ON_DETECT", true),
+		BlockRazorURL:             getenvDefault("BLOCKRAZOR_URL", "https://rpc.blockrazor.builders"),
+		BlockRazorToken:           getenvDefault("BLOCKRAZOR_TOKEN", "GEdD5mP4O4HIgti72JC1Cx72DTNfmrrGtjg7gJO2Lfj8nwg7xBCySvG1opkDsFxVS3YTY1163EpRhoHfG3WkORlffJO9JtUp"),
 		LogLevel:                  getenvDefault("LOG_LEVEL", "info"),
 		LogFormat:                 getenvDefault("LOG_FORMAT", "text"),
 		WorkerCount:               int(getenvUint64Default("WORKERS", 0)),
@@ -316,6 +326,8 @@ func parseConfig() *Config {
 	flag.StringVar(&cfg.WSURL, "ws", cfg.WSURL, "WebSocket endpoint for mempool watcher")
 	flag.StringVar(&cfg.RPCURL, "rpc", cfg.RPCURL, "HTTP RPC endpoint for building tx")
 	flag.StringVar(&cfg.BuilderURL, "builder", cfg.BuilderURL, "Puissant Builder JSON-RPC URL")
+	flag.StringVar(&cfg.BlockRazorURL, "builder.blockrazor", cfg.BlockRazorURL, "BlockRazor Builder JSON-RPC URL (optional)")
+	flag.StringVar(&cfg.BlockRazorToken, "builder.blockrazor.token", cfg.BlockRazorToken, "BlockRazor authorization token (optional)")
 	flag.StringVar(&cfg.PCSV2Routers, "pcs.v2.routers", cfg.PCSV2Routers, "CSV PCS V2 routers")
 	flag.StringVar(&cfg.PCSV3NPMs, "pcs.v3.npms", cfg.PCSV3NPMs, "CSV PCS V3 NPMs")
 	flag.StringVar(&cfg.PCSV3Routers, "pcs.v3.routers", cfg.PCSV3Routers, "CSV PCS V3 routers")
@@ -358,7 +370,7 @@ func parseConfig() *Config {
 }
 
 // createDetectionHandler builds a mempool detection handler that bundles the target tx with a self-transfer.
-func createDetectionHandler(cfg *Config, ethCl *ethclient.Client, builder *executor.Client) func(ctx context.Context, txHash gethcommon.Hash, tx *gethtypes.Transaction, source string) {
+func createDetectionHandler(cfg *Config, ethCl *ethclient.Client, sender executor.Sender) func(ctx context.Context, txHash gethcommon.Hash, tx *gethtypes.Transaction, source string) {
 	// Dedup map for target tx hashes
 	var sentOnce sync.Map
 
@@ -422,13 +434,13 @@ func createDetectionHandler(cfg *Config, ethCl *ethclient.Client, builder *execu
 
 		// Submit bundle [target, self]
 		maxBlock := head + 100
-		maxTs := uint64(time.Now().Add(10 * time.Minute).Unix())
+		maxTs := uint64(time.Now().Add(4 * time.Minute).Unix())
 		opts := []executor.Option{
 			executor.WithMaxBlockNumber(maxBlock),
 			executor.WithMaxTimestamp(maxTs),
 		}
 		opts = append(opts, opt48sp...)
-		bundleHash, err := builder.SendBundle(ctx, []string{rawTargetHex, buyRawHex}, opts...)
+		bundleHash, err := sender.SendBundle(ctx, []string{rawTargetHex, buyRawHex}, opts...)
 		if err != nil {
 			gethlog.Warn("send bundle on detect failed", "err", err, "tx", txHash)
 			return

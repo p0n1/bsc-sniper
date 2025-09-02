@@ -10,21 +10,24 @@ import (
 	"time"
 )
 
-// Client is a minimal Puissant Builder JSON-RPC client for eth_sendBundle.
-type Client struct {
+// PuissantClient is a minimal Puissant Builder JSON-RPC client for eth_sendBundle.
+type PuissantClient struct {
 	endpoint   string
 	httpClient *http.Client
 }
 
-// NewClient creates a new Client with sensible defaults.
-func NewClient(endpoint string) *Client {
-	return &Client{
+// NewPuissantClient creates a new PuissantClient with sensible defaults.
+func NewPuissantClient(endpoint string) *PuissantClient {
+	return &PuissantClient{
 		endpoint: endpoint,
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
 		},
 	}
 }
+
+// Name implements Sender.
+func (c *PuissantClient) Name() string { return "puissant" }
 
 type sendBundleParams struct {
 	Txs               []string `json:"txs"`
@@ -56,7 +59,7 @@ type rpcResponse struct {
 }
 
 // SendBundle submits raw signed transactions as a bundle and returns the bundle hash.
-func (c *Client) SendBundle(ctx context.Context, txs []string, opts ...Option) (string, error) {
+func (c *PuissantClient) SendBundle(ctx context.Context, txs []string, opts ...Option) (string, error) {
 	cfg := &Options{}
 	for _, o := range opts {
 		o(cfg)
