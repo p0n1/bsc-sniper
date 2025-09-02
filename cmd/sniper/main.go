@@ -25,145 +25,33 @@ import (
 )
 
 func main() {
-	// Flags
-	var (
-		wsURL          = getenvDefault("WS_URL", "")
-		rpcURL         = getenvDefault("RPC_URL", "")
-		builderURL     = getenvDefault("BUILDER_URL", "https://puissant-builder.48.club")
-		v2Routers      = getenvDefault("PCS_V2_ROUTERS", "")
-		v3NPMs         = getenvDefault("PCS_V3_NPMS", "")
-		v3Routers      = getenvDefault("PCS_V3_ROUTERS", "")
-		testTo         = getenvDefault("TEST_TO", "")
-		testValue      = getenvDefault("TEST_VALUE_WEI", "0")
-		privKeyHex     = getenvDefault("PRIVATE_KEY", "")
-		spKeyHex       = getenvDefault("SP_PRIVATE_KEY", "")
-		chainID        = getenvUint64Default("CHAIN_ID", 56)
-		sendTest       = getenvBoolDefault("SEND_TEST", false)
-		bundleOnDetect = getenvBoolDefault("BUNDLE_ON_DETECT", true)
-		logLevel       = getenvDefault("LOG_LEVEL", "info")
-		logFormat      = getenvDefault("LOG_FORMAT", "text")
-	)
+	cfg := parseConfig()
 
-	flag.StringVar(&wsURL, "ws", wsURL, "WebSocket endpoint for mempool watcher")
-	flag.StringVar(&rpcURL, "rpc", rpcURL, "HTTP RPC endpoint for building tx")
-	flag.StringVar(&builderURL, "builder", builderURL, "Puissant Builder JSON-RPC URL")
-	flag.StringVar(&v2Routers, "pcs.v2.routers", v2Routers, "CSV PCS V2 routers")
-	flag.StringVar(&v3NPMs, "pcs.v3.npms", v3NPMs, "CSV PCS V3 NPMs")
-	flag.StringVar(&v3Routers, "pcs.v3.routers", v3Routers, "CSV PCS V3 routers")
-	flag.StringVar(&testTo, "test.to", testTo, "Recipient for test transfer")
-	flag.StringVar(&testValue, "test.value", testValue, "Wei amount for test transfer")
-	flag.StringVar(&privKeyHex, "key", privKeyHex, "Private key for signing test transfer")
-	flag.StringVar(&spKeyHex, "sp.key", spKeyHex, "48SoulPoint member private key (optional)")
-	flag.Uint64Var(&chainID, "chain", chainID, "Chain ID for signing (56 mainnet)")
-	flag.BoolVar(&sendTest, "send-test", sendTest, "If true, send a test transfer via bundle on startup")
-	flag.BoolVar(&bundleOnDetect, "bundle-on-detect", bundleOnDetect, "If true, on detected target tx, send [target, test] bundle")
-	flag.StringVar(&logLevel, "log-level", logLevel, "log level: trace|debug|info|warn|error|crit")
-	flag.StringVar(&logFormat, "log-format", logFormat, "log format: text|json")
-	flag.Parse()
+	setupLogger(cfg.LogLevel, cfg.LogFormat)
 
-	// Populate defaults for PCS addresses when not provided
-	if strings.TrimSpace(v2Routers) == "" {
-		v2Routers = defaultPCSV2RoutersCSV(chainID)
-	}
-	if strings.TrimSpace(v3NPMs) == "" || strings.TrimSpace(v3Routers) == "" {
-		defNPM, defRouter := defaultPCSV3CSV(chainID)
-		if strings.TrimSpace(v3NPMs) == "" {
-			v3NPMs = defNPM
-		}
-		if strings.TrimSpace(v3Routers) == "" {
-			v3Routers = defRouter
-		}
-	}
-
-	setupLogger(logLevel, logFormat)
-
-	if strings.TrimSpace(wsURL) == "" {
+	if strings.TrimSpace(cfg.WSURL) == "" {
 		gethlog.Crit("missing WS_URL/-ws for mempool watcher")
 	}
 
 	// Create HTTP client for tx building and fetching target txs
-	ethCl, err := ethclient.DialContext(context.Background(), rpcURL)
+	ethCl, err := ethclient.DialContext(context.Background(), cfg.RPCURL)
 	if err != nil {
 		gethlog.Crit("connect rpc", "err", err)
 	}
 	defer ethCl.Close()
 
 	// Builder client
-	builder := executor.NewClient(builderURL)
-
-	// Dedup map for target tx hashes
-	var sentOnce sync.Map
+	builder := executor.NewClient(cfg.BuilderURL)
 
 	// Handler to react on target detections
-	handler := func(ctx context.Context, txHash gethcommon.Hash, tx *gethtypes.Transaction, source string) {
-		if !bundleOnDetect {
-			return
-		}
-		if strings.TrimSpace(privKeyHex) == "" || strings.TrimSpace(testTo) == "" || strings.TrimSpace(rpcURL) == "" {
-			gethlog.Warn("bundle-on-detect skipped: missing PRIVATE_KEY/TEST_TO/RPC_URL")
-			return
-		}
-		if _, loaded := sentOnce.LoadOrStore(txHash, struct{}{}); loaded {
-			return
-		}
-
-		// Ensure we have the target tx object
-		if tx == nil {
-			var err error
-			tx, _, err = ethCl.TransactionByHash(ctx, txHash)
-			if err != nil || tx == nil {
-				gethlog.Warn("fetch target tx failed", "hash", txHash, "err", err)
-				return
-			}
-		}
-
-		// Marshal target tx raw
-		rawTarget, err := tx.MarshalBinary()
-		if err != nil {
-			gethlog.Warn("marshal target tx failed", "hash", txHash, "err", err)
-			return
-		}
-		rawTargetHex := "0x" + strings.ToLower(hex.EncodeToString(rawTarget))
-
-		// Build our transfer raw
-		rawSelfHex, head, selfTx, err := buildTransferRaw(ctx, ethCl, chainID, privKeyHex, testTo, testValue)
-		if err != nil {
-			gethlog.Warn("build transfer failed", "err", err)
-			return
-		}
-
-		// Prepare 48SP signature if provided
-		var opt48sp []executor.Option
-		if strings.TrimSpace(spKeyHex) != "" {
-			if sig, err := compute48SPSignature([]*gethtypes.Transaction{tx, selfTx}, spKeyHex); err == nil {
-				opt48sp = append(opt48sp, executor.With48SoulPointSign(sig))
-			} else {
-				gethlog.Warn("compute 48sp signature failed", "err", err)
-			}
-		}
-
-		// Submit bundle [target, self]
-		maxBlock := head + 100
-		maxTs := uint64(time.Now().Add(10 * time.Minute).Unix())
-		opts := []executor.Option{
-			executor.WithMaxBlockNumber(maxBlock),
-			executor.WithMaxTimestamp(maxTs),
-		}
-		opts = append(opts, opt48sp...)
-		bundleHash, err := builder.SendBundle(ctx, []string{rawTargetHex, rawSelfHex}, opts...)
-		if err != nil {
-			gethlog.Warn("send bundle on detect failed", "err", err, "tx", txHash)
-			return
-		}
-		gethlog.Info("sent bundle on detect", "source", source, "target", txHash, "bundleHash", bundleHash)
-	}
+	handler := createDetectionHandler(cfg, ethCl, builder)
 
 	// Create watcher
 	watcher := mempool.NewWatcher(mempool.Options{
-		WSURL:        wsURL,
-		PCSV2Routers: v2Routers,
-		PCSV3NPMs:    v3NPMs,
-		PCSV3Routers: v3Routers,
+		WSURL:        cfg.WSURL,
+		PCSV2Routers: cfg.PCSV2Routers,
+		PCSV3NPMs:    cfg.PCSV3NPMs,
+		PCSV3Routers: cfg.PCSV3Routers,
 		Handler:      handler,
 	})
 
@@ -175,8 +63,8 @@ func main() {
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 
 	// Optionally send a test transfer bundle at startup.
-	if sendTest {
-		if err := sendTestBundle(ctx, rpcURL, builderURL, privKeyHex, spKeyHex, testTo, testValue, chainID); err != nil {
+	if cfg.SendTest {
+		if err := sendTestBundle(ctx, cfg.RPCURL, cfg.BuilderURL, cfg.PrivKeyHex, cfg.SPKeyHex, cfg.TestTo, cfg.TestValue, cfg.ChainID); err != nil {
 			gethlog.Error("send test bundle failed", "err", err)
 		}
 	}
@@ -359,6 +247,148 @@ func compute48SPSignature(txs []*gethtypes.Transaction, prvKeyHex string) (strin
 		return "", err
 	}
 	return "0x" + strings.ToLower(hex.EncodeToString(sig)), nil
+}
+
+// Config holds application configuration derived from environment variables and flags.
+type Config struct {
+	WSURL          string
+	RPCURL         string
+	BuilderURL     string
+	PCSV2Routers   string
+	PCSV3NPMs      string
+	PCSV3Routers   string
+	TestTo         string
+	TestValue      string
+	PrivKeyHex     string
+	SPKeyHex       string
+	ChainID        uint64
+	SendTest       bool
+	BundleOnDetect bool
+	LogLevel       string
+	LogFormat      string
+}
+
+// parseConfig reads environment defaults, binds CLI flags, applies sensible defaults, and returns Config.
+func parseConfig() *Config {
+	cfg := &Config{
+		WSURL:          getenvDefault("WS_URL", ""),
+		RPCURL:         getenvDefault("RPC_URL", ""),
+		BuilderURL:     getenvDefault("BUILDER_URL", "https://puissant-builder.48.club"),
+		PCSV2Routers:   getenvDefault("PCS_V2_ROUTERS", ""),
+		PCSV3NPMs:      getenvDefault("PCS_V3_NPMS", ""),
+		PCSV3Routers:   getenvDefault("PCS_V3_ROUTERS", ""),
+		TestTo:         getenvDefault("TEST_TO", ""),
+		TestValue:      getenvDefault("TEST_VALUE_WEI", "0"),
+		PrivKeyHex:     getenvDefault("PRIVATE_KEY", ""),
+		SPKeyHex:       getenvDefault("SP_PRIVATE_KEY", ""),
+		ChainID:        getenvUint64Default("CHAIN_ID", 56),
+		SendTest:       getenvBoolDefault("SEND_TEST", false),
+		BundleOnDetect: getenvBoolDefault("BUNDLE_ON_DETECT", true),
+		LogLevel:       getenvDefault("LOG_LEVEL", "info"),
+		LogFormat:      getenvDefault("LOG_FORMAT", "text"),
+	}
+
+	flag.StringVar(&cfg.WSURL, "ws", cfg.WSURL, "WebSocket endpoint for mempool watcher")
+	flag.StringVar(&cfg.RPCURL, "rpc", cfg.RPCURL, "HTTP RPC endpoint for building tx")
+	flag.StringVar(&cfg.BuilderURL, "builder", cfg.BuilderURL, "Puissant Builder JSON-RPC URL")
+	flag.StringVar(&cfg.PCSV2Routers, "pcs.v2.routers", cfg.PCSV2Routers, "CSV PCS V2 routers")
+	flag.StringVar(&cfg.PCSV3NPMs, "pcs.v3.npms", cfg.PCSV3NPMs, "CSV PCS V3 NPMs")
+	flag.StringVar(&cfg.PCSV3Routers, "pcs.v3.routers", cfg.PCSV3Routers, "CSV PCS V3 routers")
+	flag.StringVar(&cfg.TestTo, "test.to", cfg.TestTo, "Recipient for test transfer")
+	flag.StringVar(&cfg.TestValue, "test.value", cfg.TestValue, "Wei amount for test transfer")
+	flag.StringVar(&cfg.PrivKeyHex, "key", cfg.PrivKeyHex, "Private key for signing test transfer")
+	flag.StringVar(&cfg.SPKeyHex, "sp.key", cfg.SPKeyHex, "48SoulPoint member private key (optional)")
+	flag.Uint64Var(&cfg.ChainID, "chain", cfg.ChainID, "Chain ID for signing (56 mainnet)")
+	flag.BoolVar(&cfg.SendTest, "send-test", cfg.SendTest, "If true, send a test transfer via bundle on startup")
+	flag.BoolVar(&cfg.BundleOnDetect, "bundle-on-detect", cfg.BundleOnDetect, "If true, on detected target tx, send [target, test] bundle")
+	flag.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "log level: trace|debug|info|warn|error|crit")
+	flag.StringVar(&cfg.LogFormat, "log-format", cfg.LogFormat, "log format: text|json")
+	flag.Parse()
+
+	// Populate defaults for PCS addresses when not provided
+	if strings.TrimSpace(cfg.PCSV2Routers) == "" {
+		cfg.PCSV2Routers = defaultPCSV2RoutersCSV(cfg.ChainID)
+	}
+	if strings.TrimSpace(cfg.PCSV3NPMs) == "" || strings.TrimSpace(cfg.PCSV3Routers) == "" {
+		defNPM, defRouter := defaultPCSV3CSV(cfg.ChainID)
+		if strings.TrimSpace(cfg.PCSV3NPMs) == "" {
+			cfg.PCSV3NPMs = defNPM
+		}
+		if strings.TrimSpace(cfg.PCSV3Routers) == "" {
+			cfg.PCSV3Routers = defRouter
+		}
+	}
+
+	return cfg
+}
+
+// createDetectionHandler builds a mempool detection handler that bundles the target tx with a self-transfer.
+func createDetectionHandler(cfg *Config, ethCl *ethclient.Client, builder *executor.Client) func(ctx context.Context, txHash gethcommon.Hash, tx *gethtypes.Transaction, source string) {
+	// Dedup map for target tx hashes
+	var sentOnce sync.Map
+
+	return func(ctx context.Context, txHash gethcommon.Hash, tx *gethtypes.Transaction, source string) {
+		if !cfg.BundleOnDetect {
+			return
+		}
+		if strings.TrimSpace(cfg.PrivKeyHex) == "" || strings.TrimSpace(cfg.TestTo) == "" || strings.TrimSpace(cfg.RPCURL) == "" {
+			gethlog.Warn("bundle-on-detect skipped: missing PRIVATE_KEY/TEST_TO/RPC_URL")
+			return
+		}
+		if _, loaded := sentOnce.LoadOrStore(txHash, struct{}{}); loaded {
+			return
+		}
+
+		// Ensure we have the target tx object
+		if tx == nil {
+			var err error
+			tx, _, err = ethCl.TransactionByHash(ctx, txHash)
+			if err != nil || tx == nil {
+				gethlog.Warn("fetch target tx failed", "hash", txHash, "err", err)
+				return
+			}
+		}
+
+		// Marshal target tx raw
+		rawTarget, err := tx.MarshalBinary()
+		if err != nil {
+			gethlog.Warn("marshal target tx failed", "hash", txHash, "err", err)
+			return
+		}
+		rawTargetHex := "0x" + strings.ToLower(hex.EncodeToString(rawTarget))
+
+		// Build our transfer raw
+		rawSelfHex, head, selfTx, err := buildTransferRaw(ctx, ethCl, cfg.ChainID, cfg.PrivKeyHex, cfg.TestTo, cfg.TestValue)
+		if err != nil {
+			gethlog.Warn("build transfer failed", "err", err)
+			return
+		}
+
+		// Prepare 48SP signature if provided
+		var opt48sp []executor.Option
+		if strings.TrimSpace(cfg.SPKeyHex) != "" {
+			if sig, err := compute48SPSignature([]*gethtypes.Transaction{tx, selfTx}, cfg.SPKeyHex); err == nil {
+				opt48sp = append(opt48sp, executor.With48SoulPointSign(sig))
+			} else {
+				gethlog.Warn("compute 48sp signature failed", "err", err)
+			}
+		}
+
+		// Submit bundle [target, self]
+		maxBlock := head + 100
+		maxTs := uint64(time.Now().Add(10 * time.Minute).Unix())
+		opts := []executor.Option{
+			executor.WithMaxBlockNumber(maxBlock),
+			executor.WithMaxTimestamp(maxTs),
+		}
+		opts = append(opts, opt48sp...)
+		bundleHash, err := builder.SendBundle(ctx, []string{rawTargetHex, rawSelfHex}, opts...)
+		if err != nil {
+			gethlog.Warn("send bundle on detect failed", "err", err, "tx", txHash)
+			return
+		}
+		gethlog.Info("sent bundle on detect", "source", source, "target", txHash, "bundleHash", bundleHash)
+	}
 }
 
 // defaultPCSV2RoutersCSV returns CSV of known PancakeSwap V2 router addresses for a chain.
