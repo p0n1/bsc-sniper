@@ -1,39 +1,66 @@
-Minimal BSC mempool monitor (pending txs + logs)
-================================================
+## Foundry
 
-This is a tiny starter that connects to a BSC/BSC-compatible node by WebSocket and:
+**Foundry is a blazing fast, portable and modular toolkit for Ethereum application development written in Rust.**
 
-- subscribes to pending transaction hashes
-- subscribes to logs (node may include pending and/or mined logs)
+Foundry consists of:
 
-Requirements
-------------
+- **Forge**: Ethereum testing framework (like Truffle, Hardhat and DappTools).
+- **Cast**: Swiss army knife for interacting with EVM smart contracts, sending transactions and getting chain data.
+- **Anvil**: Local Ethereum node, akin to Ganache, Hardhat Network.
+- **Chisel**: Fast, utilitarian, and verbose solidity REPL.
 
-- Go 1.21+
-- A BSC node with WebSocket enabled (e.g., `wss://...`)
+## Documentation
 
-Install deps
-------------
+https://book.getfoundry.sh/
 
-```
-go mod tidy
-```
+## Usage
 
-Run
----
+### Build
 
-```
-WS_URL=wss://your-bsc-node/ws go run ./cmd/mempool -ws wss://your-bsc-node/ws
+```shell
+$ forge build
 ```
 
-Flags/Env
----------
+### Test
 
-- `WS_URL` or `-ws`: WebSocket endpoint.
+```shell
+$ forge test
+```
 
-Notes
------
+### Format
 
-- Pending logs availability depends on the node. Some providers may only deliver mined logs.
-- For production, narrow the `FilterQuery` to PancakeSwap V2/V3 factory/router addresses and topics.
+```shell
+$ forge fmt
+```
 
+### Gas Snapshots
+
+```shell
+$ forge snapshot
+```
+
+### Anvil
+
+```shell
+$ anvil
+```
+
+### Deploy
+
+```shell
+$ forge script script/Counter.s.sol:CounterScript --rpc-url <your_rpc_url> --private-key <your_private_key>
+```
+
+### Cast
+
+```shell
+$ cast <subcommand>
+```
+
+### Help
+
+```shell
+$ forge --help
+$ anvil --help
+$ cast --help
+```
