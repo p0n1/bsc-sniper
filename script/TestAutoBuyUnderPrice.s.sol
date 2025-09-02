@@ -17,7 +17,7 @@ contract TestAutoBuyUnderPrice is Script {
     uint24 constant V3_FEE = 500;
 
     // Budget to fund into the executor for this test (in WBNB wei)
-    uint256 public budgetInWbnb = 0.00002 ether;
+    uint256 public budgetInWbnb = 0.001 ether;
 
     // Tip amount in native BNB
     uint256 public tipAmount = 0.00001 ether;
@@ -39,23 +39,23 @@ contract TestAutoBuyUnderPrice is Script {
             console.log("Funded executor with WBNB:", budgetInWbnb);
         }
 
-        // Set a generous max acceptable execution price (WBNB per USDT scaled by 1e18)
-        // For example, 0.00118 WBNB per 1 USDT (i.e., ~1/850). Adjust as needed.
-        uint256 targetMaxInPerOutPriceX18 = 118e13; // 0.00118 * 1e18 -> 118/1e5 * 1e18
+        // // Set a generous max acceptable execution price (WBNB per USDT scaled by 1e18)
+        // // For example, 0.00118 WBNB per 1 USDT (i.e., ~1/850). Adjust as needed.
+        // uint256 targetMaxInPerOutPriceX18 = 118e13; // 0.00118 * 1e18 -> 118/1e5 * 1e18
 
-        SniperSwapExecutor.V3AutoUnderPriceParams memory p;
-        p.tokenIn = WBNB;
-        p.tokenOut = USDT;
-        p.fee = V3_FEE;
-        p.sqrtPriceLimitX96 = 0;
-        p.recipient = caller;
-        p.deadline = block.timestamp + 300;
-        p.builder = caller; // tip ourselves for test
-        p.targetMaxInPerOutPriceX18 = targetMaxInPerOutPriceX18;
-        p.maxIterations = 0; // use default in contract
+        // SniperSwapExecutor.V3AutoUnderPriceParams memory p;
+        // p.tokenIn = WBNB;
+        // p.tokenOut = USDT;
+        // p.fee = V3_FEE;
+        // p.sqrtPriceLimitX96 = 0;
+        // p.recipient = caller;
+        // p.deadline = block.timestamp + 300;
+        // p.builder = caller; // tip ourselves for test
+        // p.targetMaxInPerOutPriceX18 = targetMaxInPerOutPriceX18;
+        // p.maxIterations = 0; // use default in contract
 
-        uint256 amountOut = SniperSwapExecutor(executor).executeV3BuyMaxUnderPriceAndTip{value: tipAmount}(p);
-        console.log("Auto buy under price executed. AmountOut:", amountOut);
+        // uint256 amountOut = SniperSwapExecutor(executor).executeV3BuyMaxUnderPriceAndTip{value: tipAmount}(p);
+        // console.log("Auto buy under price executed. AmountOut:", amountOut);
 
         vm.stopBroadcast();
     }

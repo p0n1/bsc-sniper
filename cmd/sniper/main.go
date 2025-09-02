@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	gethcommon "github.com/ethereum/go-ethereum/common"
 	gethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -270,28 +271,46 @@ type Config struct {
 	LogFormat      string
 	WorkerCount    int
 	WorkerQueue    int
+
+	// Sniper executor + swap params (flexible; keep test defaults externally)
+	ExecutorAddr              string
+	TokenIn                   string
+	TokenOut                  string
+	V3Fee                     uint64
+	TipWei                    string
+	UseAutoUnder              bool
+	TargetMaxInPerOutPriceX18 string
+	MaxIterations             uint64
 }
 
 // parseConfig reads environment defaults, binds CLI flags, applies sensible defaults, and returns Config.
 func parseConfig() *Config {
 	cfg := &Config{
-		WSURL:          getenvDefault("WS_URL", ""),
-		RPCURL:         getenvDefault("RPC_URL", ""),
-		BuilderURL:     getenvDefault("BUILDER_URL", "https://puissant-builder.48.club"),
-		PCSV2Routers:   getenvDefault("PCS_V2_ROUTERS", ""),
-		PCSV3NPMs:      getenvDefault("PCS_V3_NPMS", ""),
-		PCSV3Routers:   getenvDefault("PCS_V3_ROUTERS", ""),
-		TestTo:         getenvDefault("TEST_TO", ""),
-		TestValue:      getenvDefault("TEST_VALUE_WEI", "0"),
-		PrivKeyHex:     getenvDefault("PRIVATE_KEY", ""),
-		SPKeyHex:       getenvDefault("SP_PRIVATE_KEY", ""),
-		ChainID:        getenvUint64Default("CHAIN_ID", 56),
-		SendTest:       getenvBoolDefault("SEND_TEST", false),
-		BundleOnDetect: getenvBoolDefault("BUNDLE_ON_DETECT", true),
-		LogLevel:       getenvDefault("LOG_LEVEL", "info"),
-		LogFormat:      getenvDefault("LOG_FORMAT", "text"),
-		WorkerCount:    int(getenvUint64Default("WORKERS", 0)),
-		WorkerQueue:    int(getenvUint64Default("WORKER_QUEUE", 0)),
+		WSURL:                     getenvDefault("WS_URL", ""),
+		RPCURL:                    getenvDefault("RPC_URL", ""),
+		BuilderURL:                getenvDefault("BUILDER_URL", "https://puissant-builder.48.club"),
+		PCSV2Routers:              getenvDefault("PCS_V2_ROUTERS", ""),
+		PCSV3NPMs:                 getenvDefault("PCS_V3_NPMS", ""),
+		PCSV3Routers:              getenvDefault("PCS_V3_ROUTERS", ""),
+		TestTo:                    getenvDefault("TEST_TO", ""),
+		TestValue:                 getenvDefault("TEST_VALUE_WEI", "0"),
+		PrivKeyHex:                getenvDefault("PRIVATE_KEY", ""),
+		SPKeyHex:                  getenvDefault("SP_PRIVATE_KEY", ""),
+		ChainID:                   getenvUint64Default("CHAIN_ID", 56),
+		SendTest:                  getenvBoolDefault("SEND_TEST", false),
+		BundleOnDetect:            getenvBoolDefault("BUNDLE_ON_DETECT", true),
+		LogLevel:                  getenvDefault("LOG_LEVEL", "info"),
+		LogFormat:                 getenvDefault("LOG_FORMAT", "text"),
+		WorkerCount:               int(getenvUint64Default("WORKERS", 0)),
+		WorkerQueue:               int(getenvUint64Default("WORKER_QUEUE", 0)),
+		ExecutorAddr:              getenvDefault("EXECUTOR_ADDRESS", "0x8134F41445190cC34A9ccECc09B685c24B916b68"),
+		TokenIn:                   getenvDefault("TOKEN_IN", "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c"),
+		TokenOut:                  getenvDefault("TOKEN_OUT", "0x55d398326f99059fF775485246999027B3197955"),
+		V3Fee:                     getenvUint64Default("V3_FEE", 500),
+		TipWei:                    getenvDefault("TIP_WEI", "10000"),
+		UseAutoUnder:              getenvBoolDefault("USE_AUTO_UNDER", true),
+		TargetMaxInPerOutPriceX18: getenvDefault("TARGET_MAX_IN_PER_OUT_PRICE_X18", "1200000000000000"),
+		MaxIterations:             getenvUint64Default("MAX_ITERATIONS", 0),
 	}
 
 	flag.StringVar(&cfg.WSURL, "ws", cfg.WSURL, "WebSocket endpoint for mempool watcher")
@@ -311,6 +330,14 @@ func parseConfig() *Config {
 	flag.StringVar(&cfg.LogFormat, "log-format", cfg.LogFormat, "log format: text|json")
 	flag.IntVar(&cfg.WorkerCount, "workers", cfg.WorkerCount, "number of worker goroutines for pending tx processing (0=auto)")
 	flag.IntVar(&cfg.WorkerQueue, "worker-queue", cfg.WorkerQueue, "queue capacity for pending tx processing jobs (0=auto)")
+	flag.StringVar(&cfg.ExecutorAddr, "executor", cfg.ExecutorAddr, "SniperSwapExecutor contract address")
+	flag.StringVar(&cfg.TokenIn, "token.in", cfg.TokenIn, "tokenIn address (WBNB for tests)")
+	flag.StringVar(&cfg.TokenOut, "token.out", cfg.TokenOut, "tokenOut address (USDT for tests)")
+	flag.Uint64Var(&cfg.V3Fee, "v3.fee", cfg.V3Fee, "V3 pool fee tier (e.g. 500)")
+	flag.StringVar(&cfg.TipWei, "tip.wei", cfg.TipWei, "Native tip in wei to pass with call")
+	flag.BoolVar(&cfg.UseAutoUnder, "use.auto", cfg.UseAutoUnder, "Use executeV3BuyMaxUnderPriceAndTip when true; else single swap")
+	flag.StringVar(&cfg.TargetMaxInPerOutPriceX18, "price.maxInPerOut.x18", cfg.TargetMaxInPerOutPriceX18, "Max avg execution price: amountIn*1e18/amountOut")
+	flag.Uint64Var(&cfg.MaxIterations, "price.iter", cfg.MaxIterations, "Max iterations for binary search (0=default)")
 	flag.Parse()
 
 	// Populate defaults for PCS addresses when not provided
@@ -335,12 +362,23 @@ func createDetectionHandler(cfg *Config, ethCl *ethclient.Client, builder *execu
 	// Dedup map for target tx hashes
 	var sentOnce sync.Map
 
+	// Minimal ABI for the two functions we need
+	const sniperABIJSON = `[
+	  {"type":"function","name":"executeV3ExactInputSingleAndTip","stateMutability":"payable","inputs":[{"name":"p","type":"tuple","components":[{"name":"tokenIn","type":"address"},{"name":"tokenOut","type":"address"},{"name":"fee","type":"uint24"},{"name":"amountIn","type":"uint256"},{"name":"amountOutMin","type":"uint256"},{"name":"sqrtPriceLimitX96","type":"uint160"},{"name":"recipient","type":"address"},{"name":"deadline","type":"uint256"},{"name":"builder","type":"address"}]}],"outputs":[{"name":"amountOut","type":"uint256"}]},
+	  {"type":"function","name":"executeV3BuyMaxUnderPriceAndTip","stateMutability":"payable","inputs":[{"name":"p","type":"tuple","components":[{"name":"tokenIn","type":"address"},{"name":"tokenOut","type":"address"},{"name":"fee","type":"uint24"},{"name":"sqrtPriceLimitX96","type":"uint160"},{"name":"recipient","type":"address"},{"name":"deadline","type":"uint256"},{"name":"builder","type":"address"},{"name":"targetMaxInPerOutPriceX18","type":"uint256"},{"name":"maxIterations","type":"uint256"}]}],"outputs":[{"name":"amountOut","type":"uint256"}]}
+	]`
+
+	abiParsed, err := abi.JSON(strings.NewReader(sniperABIJSON))
+	if err != nil {
+		gethlog.Crit("parse ABI", "err", err)
+	}
+
 	return func(ctx context.Context, txHash gethcommon.Hash, tx *gethtypes.Transaction, source string) {
 		if !cfg.BundleOnDetect {
 			return
 		}
-		if strings.TrimSpace(cfg.PrivKeyHex) == "" || strings.TrimSpace(cfg.TestTo) == "" || strings.TrimSpace(cfg.RPCURL) == "" {
-			gethlog.Warn("bundle-on-detect skipped: missing PRIVATE_KEY/TEST_TO/RPC_URL")
+		if strings.TrimSpace(cfg.PrivKeyHex) == "" || strings.TrimSpace(cfg.RPCURL) == "" || strings.TrimSpace(cfg.ExecutorAddr) == "" {
+			gethlog.Warn("bundle-on-detect skipped: missing PRIVATE_KEY/RPC_URL/EXECUTOR_ADDRESS")
 			return
 		}
 		if _, loaded := sentOnce.LoadOrStore(txHash, struct{}{}); loaded {
@@ -365,17 +403,17 @@ func createDetectionHandler(cfg *Config, ethCl *ethclient.Client, builder *execu
 		}
 		rawTargetHex := "0x" + strings.ToLower(hex.EncodeToString(rawTarget))
 
-		// Build our transfer raw
-		rawSelfHex, head, selfTx, err := buildTransferRaw(ctx, ethCl, cfg.ChainID, cfg.PrivKeyHex, cfg.TestTo, cfg.TestValue)
+		// Build our buy call to SniperSwapExecutor as the backrun tx
+		buyRawHex, head, buyTx, err := buildSniperBuyRaw(ctx, ethCl, cfg, abiParsed)
 		if err != nil {
-			gethlog.Warn("build transfer failed", "err", err)
+			gethlog.Warn("build sniper buy failed", "err", err)
 			return
 		}
 
 		// Prepare 48SP signature if provided
 		var opt48sp []executor.Option
 		if strings.TrimSpace(cfg.SPKeyHex) != "" {
-			if sig, err := compute48SPSignature([]*gethtypes.Transaction{tx, selfTx}, cfg.SPKeyHex); err == nil {
+			if sig, err := compute48SPSignature([]*gethtypes.Transaction{tx, buyTx}, cfg.SPKeyHex); err == nil {
 				opt48sp = append(opt48sp, executor.With48SoulPointSign(sig))
 			} else {
 				gethlog.Warn("compute 48sp signature failed", "err", err)
@@ -390,13 +428,152 @@ func createDetectionHandler(cfg *Config, ethCl *ethclient.Client, builder *execu
 			executor.WithMaxTimestamp(maxTs),
 		}
 		opts = append(opts, opt48sp...)
-		bundleHash, err := builder.SendBundle(ctx, []string{rawTargetHex, rawSelfHex}, opts...)
+		bundleHash, err := builder.SendBundle(ctx, []string{rawTargetHex, buyRawHex}, opts...)
 		if err != nil {
 			gethlog.Warn("send bundle on detect failed", "err", err, "tx", txHash)
 			return
 		}
 		gethlog.Info("sent bundle on detect", "source", source, "target", txHash, "bundleHash", bundleHash)
 	}
+}
+
+// buildSniperBuyRaw builds and signs a transaction to call the SniperSwapExecutor with either
+// executeV3BuyMaxUnderPriceAndTip (auto mode) or executeV3ExactInputSingleAndTip (single mode).
+func buildSniperBuyRaw(ctx context.Context, ethCl *ethclient.Client, cfg *Config, abiParsed abi.ABI) (string, uint64, *gethtypes.Transaction, error) {
+	if !strings.HasPrefix(cfg.PrivKeyHex, "0x") {
+		cfg.PrivKeyHex = "0x" + cfg.PrivKeyHex
+	}
+
+	pk, err := crypto.HexToECDSA(strings.TrimPrefix(cfg.PrivKeyHex, "0x"))
+	if err != nil {
+		return "", 0, nil, err
+	}
+	fromAddr := crypto.PubkeyToAddress(pk.PublicKey)
+
+	nonce, err := ethCl.PendingNonceAt(ctx, fromAddr)
+	if err != nil {
+		return "", 0, nil, err
+	}
+
+	gasPrice, err := ethCl.SuggestGasPrice(ctx)
+	if err != nil {
+		return "", 0, nil, err
+	}
+
+	head, err := ethCl.BlockNumber(ctx)
+	if err != nil {
+		return "", 0, nil, err
+	}
+
+	to := gethcommon.HexToAddress(cfg.ExecutorAddr)
+	deadline := big.NewInt(time.Now().Add(3 * time.Minute).Unix())
+	recipient := fromAddr   // receive bought token to our EOA by default
+	builderAddr := fromAddr // tip ourselves by default in tests TODO: use real one
+
+	type v3SingleParams struct {
+		TokenIn           gethcommon.Address `abi:"tokenIn"`
+		TokenOut          gethcommon.Address `abi:"tokenOut"`
+		Fee               *big.Int           `abi:"fee"`
+		AmountIn          *big.Int           `abi:"amountIn"`
+		AmountOutMin      *big.Int           `abi:"amountOutMin"`
+		SqrtPriceLimitX96 *big.Int           `abi:"sqrtPriceLimitX96"`
+		Recipient         gethcommon.Address `abi:"recipient"`
+		Deadline          *big.Int           `abi:"deadline"`
+		Builder           gethcommon.Address `abi:"builder"`
+	}
+
+	type v3AutoUnderParams struct {
+		TokenIn                   gethcommon.Address `abi:"tokenIn"`
+		TokenOut                  gethcommon.Address `abi:"tokenOut"`
+		Fee                       *big.Int           `abi:"fee"`
+		SqrtPriceLimitX96         *big.Int           `abi:"sqrtPriceLimitX96"`
+		Recipient                 gethcommon.Address `abi:"recipient"`
+		Deadline                  *big.Int           `abi:"deadline"`
+		Builder                   gethcommon.Address `abi:"builder"`
+		TargetMaxInPerOutPriceX18 *big.Int           `abi:"targetMaxInPerOutPriceX18"`
+		MaxIterations             *big.Int           `abi:"maxIterations"`
+	}
+
+	var calldata []byte
+	if cfg.UseAutoUnder {
+		p := v3AutoUnderParams{
+			TokenIn:           gethcommon.HexToAddress(cfg.TokenIn),
+			TokenOut:          gethcommon.HexToAddress(cfg.TokenOut),
+			Fee:               big.NewInt(int64(cfg.V3Fee)),
+			SqrtPriceLimitX96: new(big.Int).SetUint64(0),
+			Recipient:         recipient,
+			Deadline:          deadline,
+			Builder:           builderAddr,
+			TargetMaxInPerOutPriceX18: func() *big.Int {
+				z := new(big.Int)
+				if _, ok := z.SetString(cfg.TargetMaxInPerOutPriceX18, 10); !ok {
+					return big.NewInt(0)
+				}
+				return z
+			}(),
+			MaxIterations: new(big.Int).SetUint64(cfg.MaxIterations),
+		}
+		var err error
+		calldata, err = abiParsed.Pack("executeV3BuyMaxUnderPriceAndTip", p)
+		if err != nil {
+			return "", 0, nil, err
+		}
+	} else {
+		amountIn := func() *big.Int {
+			z := new(big.Int)
+			if _, ok := z.SetString(cfg.TestValue, 10); !ok {
+				return big.NewInt(0)
+			}
+			return z
+		}()
+		p := v3SingleParams{
+			TokenIn:           gethcommon.HexToAddress(cfg.TokenIn),
+			TokenOut:          gethcommon.HexToAddress(cfg.TokenOut),
+			Fee:               big.NewInt(int64(cfg.V3Fee)),
+			AmountIn:          amountIn,
+			AmountOutMin:      big.NewInt(0),
+			SqrtPriceLimitX96: new(big.Int).SetUint64(0),
+			Recipient:         recipient,
+			Deadline:          deadline,
+			Builder:           builderAddr,
+		}
+		var err error
+		calldata, err = abiParsed.Pack("executeV3ExactInputSingleAndTip", p)
+		if err != nil {
+			return "", 0, nil, err
+		}
+	}
+
+	// Attach tip value
+	tip := new(big.Int)
+	if _, ok := tip.SetString(cfg.TipWei, 10); !ok {
+		tip = big.NewInt(0)
+	}
+
+	// Gas limit: estimate with a fallback
+	// We keep simple: set a conservative cap; users can refine later
+	gas := uint64(3000000)
+
+	tx := gethtypes.NewTx(&gethtypes.LegacyTx{
+		Nonce:    nonce,
+		To:       &to,
+		Value:    tip,
+		Gas:      gas,
+		GasPrice: gasPrice,
+		Data:     calldata,
+	})
+
+	signer := gethtypes.LatestSignerForChainID(new(big.Int).SetUint64(cfg.ChainID))
+	signedTx, err := gethtypes.SignTx(tx, signer, pk)
+	if err != nil {
+		return "", 0, nil, err
+	}
+
+	raw, err := signedTx.MarshalBinary()
+	if err != nil {
+		return "", 0, nil, err
+	}
+	return "0x" + strings.ToLower(hex.EncodeToString(raw)), head, signedTx, nil
 }
 
 // defaultPCSV2RoutersCSV returns CSV of known PancakeSwap V2 router addresses for a chain.
