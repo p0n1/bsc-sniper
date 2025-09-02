@@ -19,6 +19,9 @@ contract TestSwapSniper is Script {
     // Amount to swap in tests
     uint256 public amountIn = 0.00001 ether;
 
+    // Tip amount in BNB
+    uint256 public tipAmount = 0.00001 ether;
+
     function run() external {
         uint256 pk = vm.envUint("PRIVATE_KEY");
         address caller = vm.addr(pk);
@@ -32,8 +35,8 @@ contract TestSwapSniper is Script {
         // Approve executor to pull WBNB if needed, but our contract expects tokens already in executor.
         // For this test, we transfer WBNB from caller to executor and have executor perform swaps to caller.
         // Ensure caller has WBNB; if only native BNB, wrap first.
-        IWETH(WBNB).deposit{value: amountIn}();
-        require(IERC20(WBNB).transfer(executor, amountIn), "fund exec WBNB fail");
+        // IWETH(WBNB).deposit{value: amountIn}();
+        // require(IERC20(WBNB).transfer(executor, amountIn), "fund exec WBNB fail");
 
         // V2 swap WBNB -> USDT to the caller; tip builder with small native
         SniperSwapExecutor.V2SwapParams memory v2p;
@@ -45,13 +48,13 @@ contract TestSwapSniper is Script {
         v2p.recipient = caller;
         v2p.deadline = block.timestamp + 300;
         v2p.builder = caller; // tip ourselves for test
-        SniperSwapExecutor(executor).executeV2SwapAndTip{value: 1e14}(v2p); // 0.0001 BNB tip
+        SniperSwapExecutor(executor).executeV2SwapAndTip{value: tipAmount}(v2p);
 
         console.log("V2 swap executed");
 
         // Fund again for V3 single swap
-        IWETH(WBNB).deposit{value: amountIn}();
-        require(IERC20(WBNB).transfer(executor, amountIn), "fund exec WBNB fail v3");
+        // IWETH(WBNB).deposit{value: amountIn}();
+        // require(IERC20(WBNB).transfer(executor, amountIn), "fund exec WBNB fail v3");
 
         SniperSwapExecutor.V3SingleParams memory v3p;
         v3p.tokenIn = WBNB;
@@ -63,7 +66,7 @@ contract TestSwapSniper is Script {
         v3p.recipient = caller;
         v3p.deadline = block.timestamp + 300;
         v3p.builder = caller;
-        SniperSwapExecutor(executor).executeV3ExactInputSingleAndTip{value: 1e14}(v3p);
+        SniperSwapExecutor(executor).executeV3ExactInputSingleAndTip{value: tipAmount}(v3p);
 
         console.log("V3 single swap executed");
 
