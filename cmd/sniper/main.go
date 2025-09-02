@@ -53,6 +53,8 @@ func main() {
 		PCSV3NPMs:    cfg.PCSV3NPMs,
 		PCSV3Routers: cfg.PCSV3Routers,
 		Handler:      handler,
+		WorkerCount:  cfg.WorkerCount,
+		WorkerQueue:  cfg.WorkerQueue,
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -266,6 +268,8 @@ type Config struct {
 	BundleOnDetect bool
 	LogLevel       string
 	LogFormat      string
+	WorkerCount    int
+	WorkerQueue    int
 }
 
 // parseConfig reads environment defaults, binds CLI flags, applies sensible defaults, and returns Config.
@@ -286,6 +290,8 @@ func parseConfig() *Config {
 		BundleOnDetect: getenvBoolDefault("BUNDLE_ON_DETECT", true),
 		LogLevel:       getenvDefault("LOG_LEVEL", "info"),
 		LogFormat:      getenvDefault("LOG_FORMAT", "text"),
+		WorkerCount:    int(getenvUint64Default("WORKERS", 0)),
+		WorkerQueue:    int(getenvUint64Default("WORKER_QUEUE", 0)),
 	}
 
 	flag.StringVar(&cfg.WSURL, "ws", cfg.WSURL, "WebSocket endpoint for mempool watcher")
@@ -303,6 +309,8 @@ func parseConfig() *Config {
 	flag.BoolVar(&cfg.BundleOnDetect, "bundle-on-detect", cfg.BundleOnDetect, "If true, on detected target tx, send [target, test] bundle")
 	flag.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "log level: trace|debug|info|warn|error|crit")
 	flag.StringVar(&cfg.LogFormat, "log-format", cfg.LogFormat, "log format: text|json")
+	flag.IntVar(&cfg.WorkerCount, "workers", cfg.WorkerCount, "number of worker goroutines for pending tx processing (0=auto)")
+	flag.IntVar(&cfg.WorkerQueue, "worker-queue", cfg.WorkerQueue, "queue capacity for pending tx processing jobs (0=auto)")
 	flag.Parse()
 
 	// Populate defaults for PCS addresses when not provided

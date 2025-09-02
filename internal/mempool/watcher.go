@@ -2,6 +2,9 @@ package mempool
 
 import (
 	"context"
+	"fmt"
+	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -21,6 +24,8 @@ type Options struct {
 	PCSV3NPMs    string
 	PCSV3Routers string
 	Handler      TargetHandler
+	WorkerCount  int
+	WorkerQueue  int
 }
 
 // Watcher monitors pending transactions and logs and uses detectors to find liquidity adds.
@@ -31,6 +36,10 @@ type Watcher struct {
 	gethCl    *gethclient.Client
 	detector  *detector.MultiDetector
 	handler   TargetHandler
+
+	processed uint64
+	detected  uint64
+	dropped   uint64
 }
 
 func NewWatcher(opts Options) *Watcher { return &Watcher{opts: opts, handler: opts.Handler} }
@@ -52,13 +61,29 @@ func (w *Watcher) Start(ctx context.Context) error {
 
 	gethlog.Info("mempool watcher connected", "ws", w.opts.WSURL)
 
-	// Subscriptions
-	pendingHashesCh := make(chan common.Hash, 2048)
-	pendingSub, err := w.gethCl.SubscribePendingTransactions(ctx, pendingHashesCh)
+	// Worker/queue config
+	workerCount := w.opts.WorkerCount
+	if workerCount <= 0 {
+		workerCount = 2 * runtime.NumCPU()
+	}
+	queueSize := w.opts.WorkerQueue
+	if queueSize <= 0 {
+		queueSize = 8192
+	}
+
+	// Subscribe to full pending transactions
+	fullPendingCh := make(chan *types.Transaction, 4096)
+	pendingSub, err := w.gethCl.SubscribeFullPendingTransactions(ctx, fullPendingCh)
 	if err != nil {
 		return err
 	}
 	defer pendingSub.Unsubscribe()
+
+	// Worker pool
+	jobs := make(chan *types.Transaction, queueSize)
+	for i := 0; i < workerCount; i++ {
+		go w.txWorker(ctx, i, jobs)
+	}
 
 	// logsCh := make(chan types.Log, 1024)
 	// query := ethereum.FilterQuery{
@@ -72,8 +97,11 @@ func (w *Watcher) Start(ctx context.Context) error {
 	// }
 	// defer logsSub.Unsubscribe()
 
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
+
+	lastTick := time.Now()
+	var prevProcessed uint64
 
 	for {
 		select {
@@ -84,15 +112,73 @@ func (w *Watcher) Start(ctx context.Context) error {
 			return err
 		// case err := <-logsSub.Err():
 		// 	return err
-		case h := <-pendingHashesCh: // alchemy not working with pending tx subscription
-			w.handlePendingTx(ctx, h)
+		case tx := <-fullPendingCh:
+			// enqueue for workers; drop if full
+			select {
+			case jobs <- tx:
+			default:
+				atomic.AddUint64(&w.dropped, 1)
+			}
 		// case lg := <-logsCh:
 		// 	continue
 		// 	w.handleLog(ctx, lg)
 		case <-ticker.C:
 			if head, err := w.ethCl.BlockNumber(ctx); err == nil {
-				gethlog.Debug("mempool heartbeat", "head", head)
+				now := time.Now()
+				elapsed := now.Sub(lastTick)
+				processed := atomic.LoadUint64(&w.processed)
+				newProcessed := processed - prevProcessed
+				pps := float64(newProcessed)
+				if elapsed > 0 {
+					pps = pps / elapsed.Seconds()
+				}
+				gethlog.Info("mempool heartbeat",
+					"head", head,
+					"txWorkers", workerCount,
+					"queueLen", len(jobs),
+					"queueCap", cap(jobs),
+					"processed", processed,
+					"detected", atomic.LoadUint64(&w.detected),
+					"dropped", atomic.LoadUint64(&w.dropped),
+					"pps", fmt.Sprintf("%.2f", pps),
+				)
+				lastTick = now
+				prevProcessed = processed
 			}
+		}
+	}
+}
+
+// txWorker processes pending transactions concurrently and records timing metrics.
+func (w *Watcher) txWorker(ctx context.Context, id int, jobs <-chan *types.Transaction) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case tx, ok := <-jobs:
+			if !ok || tx == nil {
+				return
+			}
+			start := time.Now()
+
+			var fromPtr *common.Address
+			if cid := tx.ChainId(); cid != nil && cid.Sign() > 0 {
+				if signer := types.LatestSignerForChainID(cid); signer != nil {
+					if from, err := types.Sender(signer, tx); err == nil {
+						fromPtr = &from
+					}
+				}
+			}
+
+			if evt, ok := w.detector.FromPendingTx(ctx, tx, fromPtr); ok {
+				atomic.AddUint64(&w.detected, 1)
+				gethlog.Info("detected liquidity add (tx)", "ver", evt.Version, "tx", evt.TxHash, "txWorker", id, "durMs", time.Since(start).Milliseconds())
+				if w.handler != nil {
+					w.handler(ctx, tx.Hash(), tx, "pending_tx")
+				}
+			}
+
+			atomic.AddUint64(&w.processed, 1)
 		}
 	}
 }
