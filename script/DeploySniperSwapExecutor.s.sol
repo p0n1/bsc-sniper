@@ -13,6 +13,8 @@ contract DeploySniperSwapExecutor is Script {
     address constant WBNB = 0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c;
     address constant PCS_V2_ROUTER = 0x10ED43C718714eb63d5aA57B78B54704E256024E;
     address constant PCS_V3_ROUTER = 0x1b81D678ffb9C0263b24A97847620C99d213eB14;
+    // Pancake v3 QuoterV2 (BSC mainnet). Update if different for your environment.
+    address constant QUOTER_V2 = 0xB048Bbc1Ee6b733FFfCFb9e9CeF7375518e25997;
 
     // Optional initial WBNB funding amount (wei). Adjust before running if desired.
     uint256 public initialWbnbAmountWei = 0.01 ether;
@@ -25,7 +27,7 @@ contract DeploySniperSwapExecutor is Script {
 
         vm.startBroadcast(pk);
 
-        SniperSwapExecutor exec = new SniperSwapExecutor(WBNB, PCS_V2_ROUTER, PCS_V3_ROUTER, deployer);
+        SniperSwapExecutor exec = new SniperSwapExecutor(WBNB, PCS_V2_ROUTER, PCS_V3_ROUTER, QUOTER_V2, deployer);
         console.log("SniperSwapExecutor deployed at:", address(exec));
 
         // allow deployer as executor

@@ -47,6 +47,26 @@ interface IPancakeV3Router {
     function exactInput(ExactInputParams calldata params) external payable returns (uint256 amountOut);
 }
 
+/// @notice Minimal PancakeSwap V3 QuoterV2 interface for on-chain quoting
+interface IQuoterV2 {
+    struct QuoteExactInputSingleParams {
+        address tokenIn;
+        address tokenOut;
+        uint24 fee;
+        uint256 amountIn;
+        uint160 sqrtPriceLimitX96;
+    }
+
+    function quoteExactInputSingle(QuoteExactInputSingleParams calldata params)
+        external
+        returns (
+            uint256 amountOut,
+            uint160 sqrtPriceX96After,
+            uint32 initializedTicksCrossed,
+            uint256 gasEstimate
+        );
+}
+
 /// @notice Minimal ownable to avoid external dependencies
 abstract contract Ownable {
     address public owner;
@@ -81,6 +101,7 @@ contract SniperSwapExecutor is Ownable {
     address public immutable WBNB;
     address public immutable PCS_V2_ROUTER;
     address public immutable PCS_V3_ROUTER;
+    address public immutable QUOTER_V2;
 
     // Execution control
     mapping(address => bool) public isExecutor;
@@ -97,13 +118,17 @@ contract SniperSwapExecutor is Ownable {
     // Errors
     error NotAuthorized();
 
-    constructor(address wbnb, address pcsV2Router, address pcsV3Router, address initialOwner)
+    constructor(address wbnb, address pcsV2Router, address pcsV3Router, address quoterV2, address initialOwner)
         Ownable(initialOwner)
     {
-        require(wbnb != address(0) && pcsV2Router != address(0) && pcsV3Router != address(0), "ZeroAddr");
+        require(
+            wbnb != address(0) && pcsV2Router != address(0) && pcsV3Router != address(0) && quoterV2 != address(0),
+            "ZeroAddr"
+        );
         WBNB = wbnb;
         PCS_V2_ROUTER = pcsV2Router;
         PCS_V3_ROUTER = pcsV3Router;
+        QUOTER_V2 = quoterV2;
     }
 
     // Receive native BNB (used when unwrapping WBNB for tips)
@@ -184,6 +209,96 @@ contract SniperSwapExecutor is Ownable {
         amountOut = IPancakeV3Router(PCS_V3_ROUTER).exactInputSingle(params);
 
         emit V3SwapExecuted(msg.sender, p.tokenIn, p.tokenOut, p.fee, p.amountIn, p.amountOutMin, p.recipient);
+
+        _payTipNative(p.builder);
+    }
+
+    // --- Auto-buy on PancakeSwap V3 under a target execution price ---
+    struct V3AutoUnderPriceParams {
+        address tokenIn;
+        address tokenOut;
+        uint24 fee;
+        uint160 sqrtPriceLimitX96; // 0 for no limit
+        address recipient;
+        uint256 deadline;
+        address builder;
+        uint256 targetMaxInPerOutPriceX18; // price = amountInRaw * 1e18 / amountOutRaw, must be max acceptable
+        uint256 maxIterations; // 0 -> default 12
+    }
+
+    /// @notice Buys as much tokenOut as possible such that average execution price <= target price.
+    /// @dev Uses on-chain QuoterV2 and the contract's full balance of tokenIn as budget.
+    /// @return amountOut The actual amountOut received from router
+    function executeV3BuyMaxUnderPriceAndTip(V3AutoUnderPriceParams calldata p)
+        external
+        payable
+        onlyExecutor
+        returns (uint256 amountOut)
+    {
+        require(p.tokenIn != address(0) && p.tokenOut != address(0), "ZeroAddr");
+        require(p.recipient != address(0), "RecipientZero");
+        require(p.targetMaxInPerOutPriceX18 > 0, "BadTarget");
+
+        uint256 balanceIn = IERC20(p.tokenIn).balanceOf(address(this));
+        require(balanceIn > 0, "NoBalance");
+
+        uint256 iterations = p.maxIterations == 0 ? 12 : p.maxIterations;
+        uint256 low = 0;
+        uint256 high = balanceIn;
+        uint256 bestIn = 0;
+        uint256 bestOut = 0;
+
+        for (uint256 i = 0; i < iterations && low < high; i++) {
+            uint256 mid = (low + high + 1) / 2; // upper mid to ensure progress
+
+            IQuoterV2.QuoteExactInputSingleParams memory q = IQuoterV2.QuoteExactInputSingleParams({
+                tokenIn: p.tokenIn,
+                tokenOut: p.tokenOut,
+                fee: p.fee,
+                amountIn: mid,
+                sqrtPriceLimitX96: p.sqrtPriceLimitX96
+            });
+
+            (uint256 quotedOut,, ,) = IQuoterV2(QUOTER_V2).quoteExactInputSingle(q);
+
+            // Accept if mid/quotedOut <= target (compare as mid * 1e18 <= target * quotedOut)
+            if (quotedOut > 0 && mid * 1e18 <= p.targetMaxInPerOutPriceX18 * quotedOut) {
+                bestIn = mid;
+                bestOut = quotedOut;
+                low = mid;
+            } else {
+                // Too expensive; decrease amountIn
+                if (mid == 0) break;
+                high = mid - 1;
+            }
+        }
+
+        require(bestIn > 0 && bestIn <= balanceIn, "NoBuyableAmount");
+
+        // Compute minOut from target price to enforce execution price <= target
+        uint256 minOutFromTarget = (bestIn * 1e18) / p.targetMaxInPerOutPriceX18;
+        // Use the smaller of quoted and target-based minOut to reduce revert risk while preserving price constraint
+        uint256 minOut = bestOut < minOutFromTarget ? bestOut : minOutFromTarget;
+        require(minOut > 0, "MinOutZero");
+
+        // Approve router for bestIn
+        IERC20(p.tokenIn).approve(PCS_V3_ROUTER, 0);
+        IERC20(p.tokenIn).approve(PCS_V3_ROUTER, bestIn);
+
+        IPancakeV3Router.ExactInputSingleParams memory params = IPancakeV3Router.ExactInputSingleParams({
+            tokenIn: p.tokenIn,
+            tokenOut: p.tokenOut,
+            fee: p.fee,
+            recipient: p.recipient,
+            deadline: p.deadline,
+            amountIn: bestIn,
+            amountOutMinimum: minOut,
+            sqrtPriceLimitX96: p.sqrtPriceLimitX96
+        });
+
+        amountOut = IPancakeV3Router(PCS_V3_ROUTER).exactInputSingle(params);
+
+        emit V3SwapExecuted(msg.sender, p.tokenIn, p.tokenOut, p.fee, bestIn, minOut, p.recipient);
 
         _payTipNative(p.builder);
     }
