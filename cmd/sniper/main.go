@@ -289,6 +289,10 @@ type Config struct {
 	UseAutoUnder              bool
 	TargetMaxInPerOutPriceX18 string
 	MaxIterations             uint64
+
+	// Per-builder tip recipient addresses
+	PuissantBuilderAddr   string
+	BlockRazorBuilderAddr string
 }
 
 // parseConfig reads environment defaults, binds CLI flags, applies sensible defaults, and returns Config.
@@ -321,6 +325,9 @@ func parseConfig() *Config {
 		UseAutoUnder:              getenvBoolDefault("USE_AUTO_UNDER", true),
 		TargetMaxInPerOutPriceX18: getenvDefault("TARGET_MAX_IN_PER_OUT_PRICE_X18", "1200000000000000"), // TODO: prod value
 		MaxIterations:             getenvUint64Default("MAX_ITERATIONS", 0),
+
+		PuissantBuilderAddr:   getenvDefault("PUISSANT_BUILDER_ADDR", "0x4848489f0b2BEdd788c696e2D79b6b69D7484848"),
+		BlockRazorBuilderAddr: getenvDefault("BLOCKRAZOR_BUILDER_ADDR", "0x1266C6bE60392A8Ff346E8d5ECCd3E69dD9c5F20"),
 	}
 
 	flag.StringVar(&cfg.WSURL, "ws", cfg.WSURL, "WebSocket endpoint for mempool watcher")
@@ -350,6 +357,8 @@ func parseConfig() *Config {
 	flag.BoolVar(&cfg.UseAutoUnder, "use.auto", cfg.UseAutoUnder, "Use executeV3BuyMaxUnderPriceAndTip when true; else single swap")
 	flag.StringVar(&cfg.TargetMaxInPerOutPriceX18, "price.maxInPerOut.x18", cfg.TargetMaxInPerOutPriceX18, "Max avg execution price: amountIn*1e18/amountOut")
 	flag.Uint64Var(&cfg.MaxIterations, "price.iter", cfg.MaxIterations, "Max iterations for binary search (0=default)")
+	flag.StringVar(&cfg.PuissantBuilderAddr, "tip.puissant", cfg.PuissantBuilderAddr, "Tip recipient address for Puissant")
+	flag.StringVar(&cfg.BlockRazorBuilderAddr, "tip.blockrazor", cfg.BlockRazorBuilderAddr, "Tip recipient address for BlockRazor")
 	flag.Parse()
 
 	// Populate defaults for PCS addresses when not provided
@@ -415,8 +424,8 @@ func createDetectionHandler(cfg *Config, ethCl *ethclient.Client, sender executo
 		}
 		rawTargetHex := "0x" + strings.ToLower(hex.EncodeToString(rawTarget))
 
-		// Build our buy call to SniperSwapExecutor as the backrun tx
-		buyRawHex, head, buyTx, err := buildSniperBuyRaw(ctx, ethCl, cfg, abiParsed)
+		// Build our buy call to SniperSwapExecutor as the backrun tx (will be rebuilt per builder)
+		buyRawHex, head, buyTx, err := buildSniperBuyRaw(ctx, ethCl, cfg, abiParsed, gethcommon.HexToAddress(cfg.PuissantBuilderAddr))
 		if err != nil {
 			gethlog.Warn("build sniper buy failed", "err", err)
 			return
@@ -432,9 +441,45 @@ func createDetectionHandler(cfg *Config, ethCl *ethclient.Client, sender executo
 			}
 		}
 
-		// Submit bundle [target, self]
+		// Submit bundle [target, self] per builder (distinct tip recipient)
 		maxBlock := head + 100
 		maxTs := uint64(time.Now().Add(4 * time.Minute).Unix())
+
+		// If multi-sender, iterate; else just use single sender
+		if ms, ok := sender.(*executor.MultiSender); ok {
+			for _, s := range ms.Underlying() {
+				builderAddr := gethcommon.HexToAddress(cfg.PuissantBuilderAddr)
+				if s.Name() == "blockrazor" {
+					builderAddr = gethcommon.HexToAddress(cfg.BlockRazorBuilderAddr)
+				}
+				buyRawHexB, _, buyTxB, err := buildSniperBuyRaw(ctx, ethCl, cfg, abiParsed, builderAddr)
+				if err != nil {
+					gethlog.Warn("build sniper buy (per-builder) failed", "builder", s.Name(), "err", err)
+					continue
+				}
+				opts := []executor.Option{
+					executor.WithMaxBlockNumber(maxBlock),
+					executor.WithMaxTimestamp(maxTs),
+				}
+				// Only apply 48sp signature to Puissant
+				if s.Name() == "puissant" && len(opt48sp) > 0 {
+					// recompute signature including the per-builder buyTxB
+					if strings.TrimSpace(cfg.SPKeyHex) != "" {
+						if sig, err := compute48SPSignature([]*gethtypes.Transaction{tx, buyTxB}, cfg.SPKeyHex); err == nil {
+							opts = append(opts, executor.With48SoulPointSign(sig))
+						}
+					}
+				}
+				if _, err := s.SendBundle(ctx, []string{rawTargetHex, buyRawHexB}, opts...); err != nil {
+					gethlog.Warn("send bundle (per-builder) failed", "builder", s.Name(), "err", err, "tx", txHash)
+					continue
+				}
+				gethlog.Info("sent bundle on detect", "builder", s.Name(), "source", source, "target", txHash)
+			}
+			return
+		}
+
+		// Single sender fallback
 		opts := []executor.Option{
 			executor.WithMaxBlockNumber(maxBlock),
 			executor.WithMaxTimestamp(maxTs),
@@ -451,7 +496,7 @@ func createDetectionHandler(cfg *Config, ethCl *ethclient.Client, sender executo
 
 // buildSniperBuyRaw builds and signs a transaction to call the SniperSwapExecutor with either
 // executeV3BuyMaxUnderPriceAndTip (auto mode) or executeV3ExactInputSingleAndTip (single mode).
-func buildSniperBuyRaw(ctx context.Context, ethCl *ethclient.Client, cfg *Config, abiParsed abi.ABI) (string, uint64, *gethtypes.Transaction, error) {
+func buildSniperBuyRaw(ctx context.Context, ethCl *ethclient.Client, cfg *Config, abiParsed abi.ABI, builderAddr gethcommon.Address) (string, uint64, *gethtypes.Transaction, error) {
 	if !strings.HasPrefix(cfg.PrivKeyHex, "0x") {
 		cfg.PrivKeyHex = "0x" + cfg.PrivKeyHex
 	}
@@ -480,8 +525,7 @@ func buildSniperBuyRaw(ctx context.Context, ethCl *ethclient.Client, cfg *Config
 	to := gethcommon.HexToAddress(cfg.ExecutorAddr)
 	deadline := big.NewInt(time.Now().Add(3 * time.Minute).Unix())
 	recipient := fromAddr // receive bought token to our EOA by default
-	// builderAddr := fromAddr // tip ourselves by default in tests TODO: use real one
-	builderAddr := gethcommon.HexToAddress("0x4848489f0b2BEdd788c696e2D79b6b69D7484848")
+	// builderAddr param controls tip recipient
 
 	type v3SingleParams struct {
 		TokenIn           gethcommon.Address `abi:"tokenIn"`

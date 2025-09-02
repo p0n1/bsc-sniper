@@ -22,6 +22,16 @@ type MultiSender struct {
 // Name implements Sender.
 func (m *MultiSender) Name() string { return "multi" }
 
+// Underlying returns a copy of the underlying senders.
+func (m *MultiSender) Underlying() []Sender {
+	if m == nil {
+		return nil
+	}
+	out := make([]Sender, len(m.senders))
+	copy(out, m.senders)
+	return out
+}
+
 // NewMultiSender constructs a MultiSender from one or more senders.
 func NewMultiSender(senders ...Sender) *MultiSender {
 	// Defensive copy
