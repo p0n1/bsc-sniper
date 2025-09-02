@@ -17,7 +17,7 @@ contract TestSwapSniper is Script {
     uint24 constant V3_FEE = 500;
 
     // Amount to swap in tests
-    uint256 public amountIn = 0.001 ether;
+    uint256 public amountIn = 0.00001 ether;
 
     function run() external {
         uint256 pk = vm.envUint("PRIVATE_KEY");
