@@ -106,6 +106,8 @@ contract SniperSwapExecutor is Ownable {
 
     // Execution control
     mapping(address => bool) public isExecutor;
+    // Minimal trade floor (18 decimals). Prevents executing dust-sized swaps.
+    uint256 public minTradeAmountWei = 1e18; // 1 tokens
 
     // Events
     event ExecutorUpdated(address indexed executor, bool allowed);
@@ -139,6 +141,11 @@ contract SniperSwapExecutor is Ownable {
     function setExecutor(address executor, bool allowed) external onlyOwner {
         isExecutor[executor] = allowed;
         emit ExecutorUpdated(executor, allowed);
+    }
+
+    function setMinTradeAmountWei(uint256 amount) external onlyOwner {
+        require(amount > 0, "BadMin");
+        minTradeAmountWei = amount;
     }
 
     // --- Execution Control ---
@@ -279,11 +286,13 @@ contract SniperSwapExecutor is Ownable {
         require(p.targetMaxInPerOutPriceX18 > 0, "BadTarget");
 
         uint256 balanceIn = IERC20(p.tokenIn).balanceOf(address(this));
-        require(balanceIn > 0, "NoBalance");
+        require(balanceIn > minTradeAmountWei, "NoBalance");
 
         (uint256 bestIn, uint256 bestOut) = _findMaxBuyableUnderPrice(p, balanceIn);
 
         require(bestIn > 0 && bestIn <= balanceIn, "NoBuyableAmount");
+        // Skip if the computed optimal trade is too small (dust), to avoid wasting gas.
+        require(bestIn >= minTradeAmountWei && bestOut >= minTradeAmountWei, "TooSmall");
 
         // Compute minOut from target price to enforce execution price <= target
         uint256 minOutFromTarget = (bestIn * 1e18) / p.targetMaxInPerOutPriceX18;

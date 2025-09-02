@@ -470,7 +470,8 @@ func createDetectionHandler(cfg *Config, ethCl *ethclient.Client, sender executo
 						}
 					}
 				}
-				if _, err := s.SendBundle(ctx, []string{rawTargetHex, buyRawHexB}, opts...); err != nil {
+				// if _, err := s.SendBundle(ctx, []string{rawTargetHex, buyRawHexB}, opts...); err != nil {
+				if _, err := s.SendBundle(ctx, []string{buyRawHexB}, opts...); err != nil {
 					gethlog.Warn("send bundle (per-builder) failed", "builder", s.Name(), "err", err, "tx", txHash)
 					continue
 				}
