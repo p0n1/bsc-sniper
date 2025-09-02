@@ -2,10 +2,8 @@ package mempool
 
 import (
 	"context"
-	"math/big"
 	"time"
 
-	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethclient"
@@ -62,17 +60,17 @@ func (w *Watcher) Start(ctx context.Context) error {
 	}
 	defer pendingSub.Unsubscribe()
 
-	logsCh := make(chan types.Log, 1024)
-	query := ethereum.FilterQuery{
-		Addresses: []common.Address{},
-		Topics:    [][]common.Hash{},
-		ToBlock:   big.NewInt(rpc.LatestBlockNumber.Int64()),
-	}
-	logsSub, err := w.ethCl.SubscribeFilterLogs(ctx, query, logsCh)
-	if err != nil {
-		return err
-	}
-	defer logsSub.Unsubscribe()
+	// logsCh := make(chan types.Log, 1024)
+	// query := ethereum.FilterQuery{
+	// 	Addresses: []common.Address{},
+	// 	Topics:    [][]common.Hash{},
+	// 	ToBlock:   big.NewInt(rpc.PendingBlockNumber.Int64()),
+	// }
+	// logsSub, err := w.ethCl.SubscribeFilterLogs(ctx, query, logsCh)
+	// if err != nil {
+	// 	return err
+	// }
+	// defer logsSub.Unsubscribe()
 
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -84,14 +82,13 @@ func (w *Watcher) Start(ctx context.Context) error {
 			return nil
 		case err := <-pendingSub.Err():
 			return err
-		case err := <-logsSub.Err():
-			return err
-		case h := <-pendingHashesCh:
-			// gethlog.Info("handling pending tx", "hash", h)
+		// case err := <-logsSub.Err():
+		// 	return err
+		case h := <-pendingHashesCh: // alchemy not working with pending tx subscription
 			w.handlePendingTx(ctx, h)
-		case lg := <-logsCh:
-			continue
-			w.handleLog(ctx, lg)
+		// case lg := <-logsCh:
+		// 	continue
+		// 	w.handleLog(ctx, lg)
 		case <-ticker.C:
 			if head, err := w.ethCl.BlockNumber(ctx); err == nil {
 				gethlog.Debug("mempool heartbeat", "head", head)
