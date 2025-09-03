@@ -92,8 +92,6 @@ abstract contract Ownable {
     }
 }
 
-// ... existing code ...
-
 /// @title SniperSwapExecutor
 /// @notice Holds quote tokens, executes swaps on PancakeSwap V2/V3, and tips a builder in native BNB.
 /// @dev Keep simple and explicit for maintainability.
