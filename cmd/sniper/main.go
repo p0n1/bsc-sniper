@@ -21,7 +21,7 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient"
 	gethlog "github.com/ethereum/go-ethereum/log"
 
-	"bsc-sniper/internal/executor"
+	"bsc-sniper/internal/builder"
 	"bsc-sniper/internal/mempool"
 )
 
@@ -42,11 +42,11 @@ func main() {
 	defer ethCl.Close()
 
 	// Builder clients: Puissant + optional BlockRazor, wrapped in MultiSender
-	puissant := executor.NewPuissantClient(cfg.BuilderURL)
-	var sender executor.Sender = puissant
+	puissant := builder.NewPuissantClient(cfg.BuilderURL)
+	var sender builder.Sender = puissant
 	if strings.TrimSpace(cfg.BlockRazorURL) != "" {
-		br := executor.NewBlockRazorClient(cfg.BlockRazorURL, cfg.BlockRazorToken)
-		sender = executor.NewMultiSender(puissant, br)
+		br := builder.NewBlockRazorClient(cfg.BlockRazorURL, cfg.BlockRazorToken)
+		sender = builder.NewMultiSender(puissant, br)
 	}
 
 	// Handler to react on target detections
@@ -91,7 +91,7 @@ func main() {
 	time.Sleep(200 * time.Millisecond)
 }
 
-func sendTestBundle(ctx context.Context, rpcURL string, sender executor.Sender, privKeyHex, spKeyHex, toAddrStr, valueWeiStr string, chainID uint64) error {
+func sendTestBundle(ctx context.Context, rpcURL string, sender builder.Sender, privKeyHex, spKeyHex, toAddrStr, valueWeiStr string, chainID uint64) error {
 	if strings.TrimSpace(rpcURL) == "" || strings.TrimSpace(privKeyHex) == "" || strings.TrimSpace(toAddrStr) == "" {
 		return fmt.Errorf("missing rpc/key/to for test bundle")
 	}
@@ -156,13 +156,13 @@ func sendTestBundle(ctx context.Context, rpcURL string, sender executor.Sender, 
 
 	maxBlock := head + 100
 	maxTs := uint64(time.Now().Add(4 * time.Minute).Unix())
-	opts := []executor.Option{
-		executor.WithMaxBlockNumber(maxBlock),
-		executor.WithMaxTimestamp(maxTs),
+	opts := []builder.Option{
+		builder.WithMaxBlockNumber(maxBlock),
+		builder.WithMaxTimestamp(maxTs),
 	}
 	if strings.TrimSpace(spKeyHex) != "" {
 		if sig, err := compute48SPSignature([]*gethtypes.Transaction{signedTx}, spKeyHex); err == nil {
-			opts = append(opts, executor.With48SoulPointSign(sig))
+			opts = append(opts, builder.With48SoulPointSign(sig))
 		} else {
 			gethlog.Warn("compute 48sp signature failed", "err", err)
 		}
@@ -379,7 +379,7 @@ func parseConfig() *Config {
 }
 
 // createDetectionHandler builds a mempool detection handler that bundles the target tx with a self-transfer.
-func createDetectionHandler(cfg *Config, ethCl *ethclient.Client, sender executor.Sender) func(ctx context.Context, txHash gethcommon.Hash, tx *gethtypes.Transaction, source string) {
+func createDetectionHandler(cfg *Config, ethCl *ethclient.Client, sender builder.Sender) func(ctx context.Context, txHash gethcommon.Hash, tx *gethtypes.Transaction, source string) {
 	// Dedup map for target tx hashes
 	var sentOnce sync.Map
 
@@ -432,10 +432,10 @@ func createDetectionHandler(cfg *Config, ethCl *ethclient.Client, sender executo
 		}
 
 		// Prepare 48SP signature if provided
-		var opt48sp []executor.Option
+		var opt48sp []builder.Option
 		if strings.TrimSpace(cfg.SPKeyHex) != "" {
 			if sig, err := compute48SPSignature([]*gethtypes.Transaction{tx, buyTx}, cfg.SPKeyHex); err == nil {
-				opt48sp = append(opt48sp, executor.With48SoulPointSign(sig))
+				opt48sp = append(opt48sp, builder.With48SoulPointSign(sig))
 			} else {
 				gethlog.Warn("compute 48sp signature failed", "err", err)
 			}
@@ -446,7 +446,7 @@ func createDetectionHandler(cfg *Config, ethCl *ethclient.Client, sender executo
 		maxTs := uint64(time.Now().Add(4 * time.Minute).Unix())
 
 		// If multi-sender, iterate; else just use single sender
-		if ms, ok := sender.(*executor.MultiSender); ok {
+		if ms, ok := sender.(*builder.MultiSender); ok {
 			for _, s := range ms.Underlying() {
 				builderAddr := gethcommon.HexToAddress(cfg.PuissantBuilderAddr)
 				if s.Name() == "blockrazor" {
@@ -457,16 +457,16 @@ func createDetectionHandler(cfg *Config, ethCl *ethclient.Client, sender executo
 					gethlog.Warn("build sniper buy (per-builder) failed", "builder", s.Name(), "err", err)
 					continue
 				}
-				opts := []executor.Option{
-					executor.WithMaxBlockNumber(maxBlock),
-					executor.WithMaxTimestamp(maxTs),
+				opts := []builder.Option{
+					builder.WithMaxBlockNumber(maxBlock),
+					builder.WithMaxTimestamp(maxTs),
 				}
 				// Only apply 48sp signature to Puissant
 				if s.Name() == "puissant" && len(opt48sp) > 0 {
 					// recompute signature including the per-builder buyTxB
 					if strings.TrimSpace(cfg.SPKeyHex) != "" {
 						if sig, err := compute48SPSignature([]*gethtypes.Transaction{tx, buyTxB}, cfg.SPKeyHex); err == nil {
-							opts = append(opts, executor.With48SoulPointSign(sig))
+							opts = append(opts, builder.With48SoulPointSign(sig))
 						}
 					}
 				}
@@ -480,9 +480,9 @@ func createDetectionHandler(cfg *Config, ethCl *ethclient.Client, sender executo
 		}
 
 		// Single sender fallback
-		opts := []executor.Option{
-			executor.WithMaxBlockNumber(maxBlock),
-			executor.WithMaxTimestamp(maxTs),
+		opts := []builder.Option{
+			builder.WithMaxBlockNumber(maxBlock),
+			builder.WithMaxTimestamp(maxTs),
 		}
 		opts = append(opts, opt48sp...)
 		bundleHash, err := sender.SendBundle(ctx, []string{rawTargetHex, buyRawHex}, opts...)
