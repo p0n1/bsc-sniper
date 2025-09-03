@@ -1,4 +1,4 @@
-module github.com/tam/bsc-sniper
+module bsc-sniper
 
 go 1.25.0
 

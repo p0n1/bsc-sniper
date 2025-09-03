@@ -21,8 +21,8 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient"
 	gethlog "github.com/ethereum/go-ethereum/log"
 
-	"github.com/tam/bsc-sniper/internal/executor"
-	"github.com/tam/bsc-sniper/internal/mempool"
+	"bsc-sniper/internal/executor"
+	"bsc-sniper/internal/mempool"
 )
 
 func main() {

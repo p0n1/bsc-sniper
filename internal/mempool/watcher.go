@@ -14,7 +14,7 @@ import (
 	gethlog "github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rpc"
 
-	"github.com/tam/bsc-sniper/internal/detector"
+	"bsc-sniper/internal/detector"
 )
 
 // Options configures the mempool watcher.
