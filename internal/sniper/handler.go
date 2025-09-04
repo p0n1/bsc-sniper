@@ -59,7 +59,7 @@ func CreateDetectionHandler(cfg *config.Config, ethCl *ethclient.Client, sender 
 		rawTargetHex := "0x" + strings.ToLower(hex.EncodeToString(rawTarget))
 
 		// Build our buy call to SniperSwapExecutor as the backrun tx (will be rebuilt per builder)
-		buyRawHex, head, buyTx, err := BuildSniperBuyRaw(ctx, ethCl, cfg.ChainID, cfg.PrivKeyHex, gethcommon.HexToAddress(cfg.ExecutorAddr), abiParsed, cfg.UseAutoUnder, gethcommon.HexToAddress(cfg.TokenIn), gethcommon.HexToAddress(cfg.TokenOut), cfg.V3Fee, cfg.TipWei, gethcommon.HexToAddress(cfg.PuissantBuilderAddr), cfg.TargetMaxInPerOutPriceX18, cfg.MaxIterations, cfg.TestValue, cfg.MinTradeAmountWei)
+		buyRawHex, head, buyTx, err := BuildSniperBuyRaw(ctx, ethCl, cfg.ChainID, cfg.PrivKeyHex, gethcommon.HexToAddress(cfg.ExecutorAddr), abiParsed, cfg.UseAutoUnder, gethcommon.HexToAddress(cfg.TokenIn), gethcommon.HexToAddress(cfg.TokenOut), cfg.V3Fee, cfg.TipWei, gethcommon.HexToAddress(cfg.PuissantBuilderAddr), cfg.TargetMaxInPerOutPriceX18, cfg.MaxIterations, cfg.TestValue, cfg.MinTradeAmountWei, cfg.GasPriceWei)
 		if err != nil {
 			gethlog.Warn("build sniper buy failed", "err", err)
 			return
@@ -86,7 +86,7 @@ func CreateDetectionHandler(cfg *config.Config, ethCl *ethclient.Client, sender 
 				if s.Name() == "blockrazor" {
 					builderAddr = gethcommon.HexToAddress(cfg.BlockRazorBuilderAddr)
 				}
-				buyRawHexB, _, buyTxB, err := BuildSniperBuyRaw(ctx, ethCl, cfg.ChainID, cfg.PrivKeyHex, gethcommon.HexToAddress(cfg.ExecutorAddr), abiParsed, cfg.UseAutoUnder, gethcommon.HexToAddress(cfg.TokenIn), gethcommon.HexToAddress(cfg.TokenOut), cfg.V3Fee, cfg.TipWei, builderAddr, cfg.TargetMaxInPerOutPriceX18, cfg.MaxIterations, cfg.TestValue, cfg.MinTradeAmountWei)
+				buyRawHexB, _, buyTxB, err := BuildSniperBuyRaw(ctx, ethCl, cfg.ChainID, cfg.PrivKeyHex, gethcommon.HexToAddress(cfg.ExecutorAddr), abiParsed, cfg.UseAutoUnder, gethcommon.HexToAddress(cfg.TokenIn), gethcommon.HexToAddress(cfg.TokenOut), cfg.V3Fee, cfg.TipWei, builderAddr, cfg.TargetMaxInPerOutPriceX18, cfg.MaxIterations, cfg.TestValue, cfg.MinTradeAmountWei, cfg.GasPriceWei)
 				if err != nil {
 					gethlog.Warn("build sniper buy (per-builder) failed", "builder", s.Name(), "err", err)
 					continue

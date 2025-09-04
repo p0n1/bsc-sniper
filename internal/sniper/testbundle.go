@@ -14,7 +14,7 @@ import (
 )
 
 // SendTestBundle builds a simple transfer and sends it via builder as a bundle.
-func SendTestBundle(ctx context.Context, rpcURL string, sender builder.Sender, privKeyHex, spKeyHex, toAddrStr, valueWeiStr string, chainID uint64) error {
+func SendTestBundle(ctx context.Context, rpcURL string, sender builder.Sender, privKeyHex, spKeyHex, toAddrStr, valueWeiStr string, chainID uint64, gasPriceWei string) error {
 	if strings.TrimSpace(rpcURL) == "" || strings.TrimSpace(privKeyHex) == "" || strings.TrimSpace(toAddrStr) == "" {
 		return errorsNew("missing rpc/key/to for test bundle")
 	}
@@ -25,7 +25,7 @@ func SendTestBundle(ctx context.Context, rpcURL string, sender builder.Sender, p
 	}
 	defer ethCl.Close()
 
-	rawHex, head, signedTx, err := BuildTransferRaw(ctx, ethCl, chainID, privKeyHex, toAddrStr, valueWeiStr)
+	rawHex, head, signedTx, err := BuildTransferRaw(ctx, ethCl, chainID, privKeyHex, toAddrStr, valueWeiStr, gasPriceWei)
 	if err != nil {
 		return err
 	}

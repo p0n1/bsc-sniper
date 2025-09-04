@@ -15,7 +15,7 @@ import (
 )
 
 // BuildTransferRaw builds and signs a legacy transfer and returns the raw hex and current head.
-func BuildTransferRaw(ctx context.Context, ethCl *ethclient.Client, chainID uint64, privKeyHex, toAddrStr, valueWeiStr string) (string, uint64, *gethtypes.Transaction, error) {
+func BuildTransferRaw(ctx context.Context, ethCl *ethclient.Client, chainID uint64, privKeyHex, toAddrStr, valueWeiStr, gasPriceOverrideWei string) (string, uint64, *gethtypes.Transaction, error) {
 	if !strings.HasPrefix(privKeyHex, "0x") {
 		privKeyHex = "0x" + privKeyHex
 	}
@@ -38,9 +38,19 @@ func BuildTransferRaw(ctx context.Context, ethCl *ethclient.Client, chainID uint
 		return "", 0, nil, err
 	}
 
-	gasPrice, err := ethCl.SuggestGasPrice(ctx)
-	if err != nil {
-		return "", 0, nil, err
+	var gasPrice *big.Int
+	if s := strings.TrimSpace(gasPriceOverrideWei); s != "" {
+		gp := new(big.Int)
+		if _, ok := gp.SetString(s, 10); !ok {
+			return "", 0, nil, errorsNew("invalid gas price")
+		}
+		gasPrice = gp
+	} else {
+		var err error
+		gasPrice, err = ethCl.SuggestGasPrice(ctx)
+		if err != nil {
+			return "", 0, nil, err
+		}
 	}
 
 	head, err := ethCl.BlockNumber(ctx)
@@ -86,7 +96,7 @@ func (e *simpleErr) Error() string { return e.s }
 // executeV3BuyMaxUnderPriceAndTip (auto mode) or executeV3ExactInputSingleAndTip (single mode).
 func BuildSniperBuyRaw(ctx context.Context, ethCl *ethclient.Client, chainID uint64, privKeyHex string, executor gethcommon.Address,
 	abiParsed abi.ABI, useAuto bool, tokenIn, tokenOut gethcommon.Address, v3Fee uint64, tipWei string,
-	puissantOrOtherBuilder gethcommon.Address, targetMaxInPerOutPriceX18 string, maxIterations uint64, testValue string, minTradeAmountWei string) (string, uint64, *gethtypes.Transaction, error) {
+	puissantOrOtherBuilder gethcommon.Address, targetMaxInPerOutPriceX18 string, maxIterations uint64, testValue string, minTradeAmountWei string, gasPriceOverrideWei string) (string, uint64, *gethtypes.Transaction, error) {
 	if !strings.HasPrefix(privKeyHex, "0x") {
 		privKeyHex = "0x" + privKeyHex
 	}
@@ -102,9 +112,19 @@ func BuildSniperBuyRaw(ctx context.Context, ethCl *ethclient.Client, chainID uin
 		return "", 0, nil, err
 	}
 
-	gasPrice, err := ethCl.SuggestGasPrice(ctx)
-	if err != nil {
-		return "", 0, nil, err
+	var gasPrice *big.Int
+	if s := strings.TrimSpace(gasPriceOverrideWei); s != "" {
+		gp := new(big.Int)
+		if _, ok := gp.SetString(s, 10); !ok {
+			return "", 0, nil, errorsNew("invalid gas price")
+		}
+		gasPrice = gp
+	} else {
+		var err error
+		gasPrice, err = ethCl.SuggestGasPrice(ctx)
+		if err != nil {
+			return "", 0, nil, err
+		}
 	}
 
 	head, err := ethCl.BlockNumber(ctx)

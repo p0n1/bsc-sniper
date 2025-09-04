@@ -20,6 +20,7 @@ type Config struct {
 	PrivKeyHex     string
 	SPKeyHex       string
 	ChainID        uint64
+	GasPriceWei    string
 	SendTest       bool
 	BundleOnDetect bool
 	LogLevel       string
@@ -61,6 +62,7 @@ func Parse() *Config {
 		PrivKeyHex:                getenvDefault("PRIVATE_KEY", ""),
 		SPKeyHex:                  getenvDefault("SP_PRIVATE_KEY", ""),
 		ChainID:                   getenvUint64Default("CHAIN_ID", 56),
+		GasPriceWei:               getenvDefault("GAS_PRICE_WEI", "100000000"),
 		SendTest:                  getenvBoolDefault("SEND_TEST", false),
 		BundleOnDetect:            getenvBoolDefault("BUNDLE_ON_DETECT", true),
 		BlockRazorURL:             getenvDefault("BLOCKRAZOR_URL", "https://rpc.blockrazor.builders"),
@@ -69,7 +71,7 @@ func Parse() *Config {
 		LogFormat:                 getenvDefault("LOG_FORMAT", "text"),
 		WorkerCount:               int(getenvUint64Default("WORKERS", 0)),
 		WorkerQueue:               int(getenvUint64Default("WORKER_QUEUE", 0)),
-		ExecutorAddr:              getenvDefault("EXECUTOR_ADDRESS", "0xC00531E747aEe16e9bd59E634ec2d0AB529e65d3"),
+		ExecutorAddr:              getenvDefault("EXECUTOR_ADDRESS", "0x6fd84e0C9fD393Fb9b634A1be4aEa5b3269a72f4"),
 		TokenIn:                   getenvDefault("TOKEN_IN", "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c"),
 		TokenOut:                  getenvDefault("TOKEN_OUT", "0x55d398326f99059fF775485246999027B3197955"),
 		V3Fee:                     getenvUint64Default("V3_FEE", 500),
@@ -95,6 +97,7 @@ func Parse() *Config {
 	flag.StringVar(&cfg.PrivKeyHex, "key", cfg.PrivKeyHex, "Private key for signing test transfer")
 	flag.StringVar(&cfg.SPKeyHex, "sp.key", cfg.SPKeyHex, "48SoulPoint member private key (optional)")
 	flag.Uint64Var(&cfg.ChainID, "chain", cfg.ChainID, "Chain ID for signing (56 mainnet)")
+	flag.StringVar(&cfg.GasPriceWei, "gas.price.wei", cfg.GasPriceWei, "Override gas price in wei (legacy)")
 	flag.BoolVar(&cfg.SendTest, "send-test", cfg.SendTest, "If true, send a test transfer via bundle on startup")
 	flag.BoolVar(&cfg.BundleOnDetect, "bundle-on-detect", cfg.BundleOnDetect, "If true, on detected target tx, send [target, test] bundle")
 	flag.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "log level: trace|debug|info|warn|error|crit")

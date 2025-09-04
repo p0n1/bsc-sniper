@@ -65,7 +65,7 @@ func main() {
 
 	// Optionally send a test transfer bundle at startup.
 	if cfg.SendTest {
-		if err := sniper.SendTestBundle(ctx, cfg.RPCURL, sender, cfg.PrivKeyHex, cfg.SPKeyHex, cfg.TestTo, cfg.TestValue, cfg.ChainID); err != nil {
+		if err := sniper.SendTestBundle(ctx, cfg.RPCURL, sender, cfg.PrivKeyHex, cfg.SPKeyHex, cfg.TestTo, cfg.TestValue, cfg.ChainID, cfg.GasPriceWei); err != nil {
 			gethlog.Error("send test bundle failed", "err", err)
 		}
 	}
