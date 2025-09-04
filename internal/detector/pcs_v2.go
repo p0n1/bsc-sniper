@@ -13,12 +13,8 @@ var (
 	PCSV2RouterAddrs = map[common.Address]struct{}{}
 
 	// Method selectors
-	sigAddLiquidity         = computeMethodID("addLiquidity(address,address,uint256,uint256,uint256,uint256,address,uint256)")
-	sigAddLiquidityETH      = computeMethodID("addLiquidityETH(address,uint256,uint256,uint256,address,uint256)")
-	sigAddLiquidityTokenETH = computeMethodID("addLiquidityAVAX(address,uint256,uint256,uint256,address,uint256)") // placeholder for chains that use AVAX/WETH names
-
-	// V2 Pair Mint event topic
-	topicV2Mint = computeEventTopic("Mint(address,uint256,uint256)")
+	sigAddLiquidity    = computeMethodID("addLiquidity(address,address,uint256,uint256,uint256,uint256,address,uint256)")
+	sigAddLiquidityETH = computeMethodID("addLiquidityETH(address,uint256,uint256,uint256,address,uint256)")
 )
 
 type PCSV2Detector struct {
@@ -45,20 +41,9 @@ func (d *PCSV2Detector) FromPendingTx(ctx context.Context, tx *types.Transaction
 	}
 	var id [4]byte
 	copy(id[:], input[:4])
-	if id != sigAddLiquidity && id != sigAddLiquidityETH && id != sigAddLiquidityTokenETH {
+	if id != sigAddLiquidity && id != sigAddLiquidityETH {
 		return nil, false
 	}
 	evt := &LiquidityEvent{Version: 2, Source: "tx", TxHash: tx.Hash(), Raw: tx}
-	return evt, true
-}
-
-func (d *PCSV2Detector) FromLog(ctx context.Context, lg types.Log) (*LiquidityEvent, bool) {
-	if len(lg.Topics) == 0 {
-		return nil, false
-	}
-	if lg.Topics[0] != topicV2Mint {
-		return nil, false
-	}
-	evt := &LiquidityEvent{Version: 2, Source: "log", TxHash: lg.TxHash, PoolOrPair: lg.Address, Raw: lg}
 	return evt, true
 }

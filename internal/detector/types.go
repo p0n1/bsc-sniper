@@ -31,6 +31,4 @@ type LiquidityEvent struct {
 type Detector interface {
 	// FromPendingTx inspects a pending transaction and returns true if it looks like a liquidity add
 	FromPendingTx(ctx context.Context, tx *types.Transaction, txFrom *common.Address) (*LiquidityEvent, bool)
-	// FromLog inspects a log and returns true if it represents a liquidity add
-	FromLog(ctx context.Context, lg types.Log) (*LiquidityEvent, bool)
 }

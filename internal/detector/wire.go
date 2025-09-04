@@ -29,13 +29,3 @@ func (m *MultiDetector) FromPendingTx(ctx context.Context, tx *types.Transaction
 	}
 	return nil, false
 }
-
-func (m *MultiDetector) FromLog(ctx context.Context, lg types.Log) (*LiquidityEvent, bool) {
-	if evt, ok := m.v2.FromLog(ctx, lg); ok {
-		return evt, ok
-	}
-	if evt, ok := m.v3.FromLog(ctx, lg); ok {
-		return evt, ok
-	}
-	return nil, false
-}

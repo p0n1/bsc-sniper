@@ -15,10 +15,6 @@ var (
 	// Function selectors
 	sigMintV3              = computeMethodID("mint((address,address,uint24,int24,int24,uint256,uint256,uint256,uint256,address,uint256))")
 	sigIncreaseLiquidityV3 = computeMethodID("increaseLiquidity((uint256,uint256,uint256,uint256,uint256,uint256))")
-
-	// Events on NPM
-	topicIncreaseLiquidityV3 = computeEventTopic("IncreaseLiquidity(uint256,uint128,uint256,uint256)")
-	topicMintV3              = computeEventTopic("Mint(address,address,uint256,int24,int24,uint256,uint256,uint256)")
 )
 
 type PCSV3Detector struct {
@@ -52,16 +48,5 @@ func (d *PCSV3Detector) FromPendingTx(ctx context.Context, tx *types.Transaction
 		return nil, false
 	}
 	evt := &LiquidityEvent{Version: 3, Source: "tx", TxHash: tx.Hash(), Raw: tx}
-	return evt, true
-}
-
-func (d *PCSV3Detector) FromLog(ctx context.Context, lg types.Log) (*LiquidityEvent, bool) {
-	if len(lg.Topics) == 0 {
-		return nil, false
-	}
-	if lg.Topics[0] != topicIncreaseLiquidityV3 && lg.Topics[0] != topicMintV3 {
-		return nil, false
-	}
-	evt := &LiquidityEvent{Version: 3, Source: "log", TxHash: lg.TxHash, PoolOrPair: lg.Address, Raw: lg}
 	return evt, true
 }

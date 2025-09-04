@@ -85,18 +85,6 @@ func (w *Watcher) Start(ctx context.Context) error {
 		go w.txWorker(ctx, i, jobs)
 	}
 
-	// logsCh := make(chan types.Log, 1024)
-	// query := ethereum.FilterQuery{
-	// 	Addresses: []common.Address{},
-	// 	Topics:    [][]common.Hash{},
-	// 	ToBlock:   big.NewInt(rpc.PendingBlockNumber.Int64()),
-	// }
-	// logsSub, err := w.ethCl.SubscribeFilterLogs(ctx, query, logsCh)
-	// if err != nil {
-	// 	return err
-	// }
-	// defer logsSub.Unsubscribe()
-
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 
@@ -110,8 +98,6 @@ func (w *Watcher) Start(ctx context.Context) error {
 			return nil
 		case err := <-pendingSub.Err():
 			return err
-		// case err := <-logsSub.Err():
-		// 	return err
 		case tx := <-fullPendingCh:
 			// enqueue for workers; drop if full
 			select {
@@ -119,9 +105,6 @@ func (w *Watcher) Start(ctx context.Context) error {
 			default:
 				atomic.AddUint64(&w.dropped, 1)
 			}
-		// case lg := <-logsCh:
-		// 	continue
-		// 	w.handleLog(ctx, lg)
 		case <-ticker.C:
 			if head, err := w.ethCl.BlockNumber(ctx); err == nil {
 				now := time.Now()
@@ -181,45 +164,6 @@ func (w *Watcher) txWorker(ctx context.Context, id int, jobs <-chan *types.Trans
 			atomic.AddUint64(&w.processed, 1)
 		}
 	}
-}
-
-func (w *Watcher) handlePendingTx(ctx context.Context, h common.Hash) {
-	tx, isPending, err := w.ethCl.TransactionByHash(ctx, h)
-	if err == nil && tx != nil {
-		var fromPtr *common.Address
-		if cid := tx.ChainId(); cid != nil && cid.Sign() > 0 {
-			if signer := types.LatestSignerForChainID(cid); signer != nil {
-				if from, err := types.Sender(signer, tx); err == nil {
-					fromPtr = &from
-				}
-			}
-		}
-		if evt, ok := w.detector.FromPendingTx(ctx, tx, fromPtr); ok {
-			gethlog.Info("detected liquidity add (tx)", "ver", evt.Version, "tx", evt.TxHash, "isPending", isPending)
-			if w.handler != nil && isPending {
-				w.handler(ctx, h, tx, "pending_tx")
-			}
-		} else {
-			gethlog.Debug("pending tx", "hash", h, "isPending", isPending)
-		}
-		return
-	}
-	gethlog.Info("pending tx", "hash", h, "err", err)
-}
-
-func (w *Watcher) handleLog(ctx context.Context, lg types.Log) {
-	if evt, ok := w.detector.FromLog(ctx, lg); ok {
-		gethlog.Info("detected liquidity add (log)", "ver", evt.Version, "tx", evt.TxHash, "addr", lg.Address)
-		if w.handler != nil {
-			w.handler(ctx, lg.TxHash, nil, "log")
-		}
-		return
-	}
-	pendingHint := ""
-	if lg.BlockNumber == 0 {
-		pendingHint = "(pending)"
-	}
-	gethlog.Debug("log", "tx", lg.TxHash, "addr", lg.Address, "topics", len(lg.Topics), "bn", lg.BlockNumber, "hint", pendingHint)
 }
 
 // TargetHandler is invoked when a target liquidity add is detected.
