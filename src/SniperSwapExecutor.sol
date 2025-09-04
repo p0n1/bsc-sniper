@@ -234,11 +234,30 @@ contract SniperSwapExecutor is Ownable {
         internal
         returns (uint256 bestIn, uint256 bestOut)
     {
-        uint256 iterations = p.maxIterations == 0 ? 12 : p.maxIterations;
+        uint256 iterations = p.maxIterations == 0 ? 6 : p.maxIterations;
         uint256 low = 0;
         uint256 high = balanceIn;
         bestIn = 0;
         bestOut = 0;
+
+        // Fast path: if the full balance satisfies the target price, use it directly
+        if (balanceIn > 0) {
+            IQuoterV2.QuoteExactInputSingleParams memory qFull = IQuoterV2.QuoteExactInputSingleParams({
+                tokenIn: p.tokenIn,
+                tokenOut: p.tokenOut,
+                fee: p.fee,
+                amountIn: balanceIn,
+                sqrtPriceLimitX96: p.sqrtPriceLimitX96
+            });
+
+            (uint256 quotedFull,,,) = IQuoterV2(QUOTER_V2).quoteExactInputSingle(qFull);
+            if (quotedFull > 0 && balanceIn * 1e18 <= p.targetMaxInPerOutPriceX18 * quotedFull) {
+                return (balanceIn, quotedFull);
+            } else {
+                // Avoid re-quoting balanceIn within the binary search
+                high = balanceIn - 1;
+            }
+        }
 
         for (uint256 i = 0; i < iterations && low < high; i++) {
             uint256 mid = (low + high + 1) / 2; // upper mid to ensure progress
