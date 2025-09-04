@@ -76,7 +76,7 @@ func Parse() *Config {
 		TipWei:                    getenvDefault("TIP_WEI", "10000"),
 		UseAutoUnder:              getenvBoolDefault("USE_AUTO_UNDER", true),
 		TargetMaxInPerOutPriceX18: getenvDefault("TARGET_MAX_IN_PER_OUT_PRICE_X18", "1200000000000000"),
-		MaxIterations:             getenvUint64Default("MAX_ITERATIONS", 0),
+		MaxIterations:             getenvUint64Default("MAX_ITERATIONS", 6),
 		MinTradeAmountWei:         getenvDefault("MIN_TRADE_AMOUNT_WEI", "10000000000000"),
 		PuissantBuilderAddr:       getenvDefault("PUISSANT_BUILDER_ADDR", "0x4848489f0b2BEdd788c696e2D79b6b69D7484848"),
 		BlockRazorBuilderAddr:     getenvDefault("BLOCKRAZOR_BUILDER_ADDR", "0x1266C6bE60392A8Ff346E8d5ECCd3E69dD9c5F20"),
