@@ -14,7 +14,7 @@ import (
 type Config struct {
 	WSURL          string `koanf:"ws_url"`
 	RPCURL         string `koanf:"rpc_url"`
-	BuilderURL     string `koanf:"builder_url"`
+	PuissantURL    string `koanf:"puissant_url"`
 	PCSV2Routers   string `koanf:"pcs_v2_routers"`
 	PCSV3NPMs      string `koanf:"pcs_v3_npms"`
 	PCSV3Routers   string `koanf:"pcs_v3_routers"`
@@ -59,7 +59,7 @@ func Parse() *Config {
 	defaults := map[string]interface{}{
 		"ws_url":                          "",
 		"rpc_url":                         "",
-		"builder_url":                     "https://puissant-builder.48.club",
+		"puissant_url":                    "https://puissant-builder.48.club",
 		"pcs_v2_routers":                  "",
 		"pcs_v3_npms":                     "",
 		"pcs_v3_routers":                  "",

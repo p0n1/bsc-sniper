@@ -35,7 +35,7 @@ func main() {
 	defer ethCl.Close()
 
 	// Builder clients: Puissant + optional BlockRazor, wrapped in MultiSender
-	puissant := builder.NewPuissantClient(cfg.BuilderURL)
+	puissant := builder.NewPuissantClient(cfg.PuissantURL)
 	var sender builder.Sender = puissant
 	if strings.TrimSpace(cfg.BlockRazorURL) != "" {
 		br := builder.NewBlockRazorClient(cfg.BlockRazorURL, cfg.BlockRazorToken)

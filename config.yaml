@@ -3,7 +3,7 @@ ws_url: ws://192.168.50.128:10546
 rpc_url: http://192.168.50.128:10545
 
 # Puissant builder (primary)
-builder_url: https://puissant-builder.48.club
+puissant_url: https://puissant-builder.48.club
 
 # Optional: BlockRazor builder. Leave empty to disable
 blockrazor_url: ""
