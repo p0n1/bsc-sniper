@@ -48,5 +48,3 @@ contract DeploySniperSwapExecutor is Script {
     // Allow receiving native for wrapping during the script
     receive() external payable {}
 }
-
-

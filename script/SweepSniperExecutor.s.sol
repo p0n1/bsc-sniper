@@ -41,5 +41,3 @@ contract SweepSniperExecutor is Script {
         vm.stopBroadcast();
     }
 }
-
-

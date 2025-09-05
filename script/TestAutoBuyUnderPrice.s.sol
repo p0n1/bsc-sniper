@@ -62,5 +62,3 @@ contract TestAutoBuyUnderPrice is Script {
 
     receive() external payable {}
 }
-
-

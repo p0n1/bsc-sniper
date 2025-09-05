@@ -60,12 +60,7 @@ interface IQuoterV2 {
 
     function quoteExactInputSingle(QuoteExactInputSingleParams calldata params)
         external
-        returns (
-            uint256 amountOut,
-            uint160 sqrtPriceX96After,
-            uint32 initializedTicksCrossed,
-            uint256 gasEstimate
-        );
+        returns (uint256 amountOut, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate);
 }
 
 /// @notice Minimal ownable to avoid external dependencies
@@ -108,7 +103,15 @@ contract SniperSwapExecutor is Ownable {
     // Events
     event ExecutorUpdated(address indexed executor, bool allowed);
     event V2SwapExecuted(address indexed caller, address[] path, uint256 amountIn, uint256 minOut, address recipient);
-    event V3SwapExecuted(address indexed caller, address tokenIn, address tokenOut, uint24 fee, uint256 amountIn, uint256 minOut, address recipient);
+    event V3SwapExecuted(
+        address indexed caller,
+        address tokenIn,
+        address tokenOut,
+        uint24 fee,
+        uint256 amountIn,
+        uint256 minOut,
+        address recipient
+    );
     event V3PathSwapExecuted(address indexed caller, bytes path, uint256 amountIn, uint256 minOut, address recipient);
     event BuilderTipped(address indexed builder, uint256 amount);
     event Swept(address indexed token, address indexed to, uint256 amount);
@@ -164,11 +167,7 @@ contract SniperSwapExecutor is Ownable {
         IERC20(tokenIn).approve(PCS_V2_ROUTER, p.amountIn);
 
         IPancakeV2Router02(PCS_V2_ROUTER).swapExactTokensForTokensSupportingFeeOnTransferTokens(
-            p.amountIn,
-            p.amountOutMin,
-            p.path,
-            p.recipient,
-            p.deadline
+            p.amountIn, p.amountOutMin, p.path, p.recipient, p.deadline
         );
 
         emit V2SwapExecuted(msg.sender, p.path, p.amountIn, p.amountOutMin, p.recipient);
@@ -189,7 +188,12 @@ contract SniperSwapExecutor is Ownable {
         address builder;
     }
 
-    function executeV3ExactInputSingleAndTip(V3SingleParams calldata p) external payable onlyExecutor returns (uint256 amountOut) {
+    function executeV3ExactInputSingleAndTip(V3SingleParams calldata p)
+        external
+        payable
+        onlyExecutor
+        returns (uint256 amountOut)
+    {
         // Approve exact amountIn for router (reset to zero first for safety)
         IERC20(p.tokenIn).approve(PCS_V3_ROUTER, 0);
         IERC20(p.tokenIn).approve(PCS_V3_ROUTER, p.amountIn);
@@ -344,7 +348,12 @@ contract SniperSwapExecutor is Ownable {
         address builder;
     }
 
-    function executeV3ExactInputPathAndTip(V3PathParams calldata p) external payable onlyExecutor returns (uint256 amountOut) {
+    function executeV3ExactInputPathAndTip(V3PathParams calldata p)
+        external
+        payable
+        onlyExecutor
+        returns (uint256 amountOut)
+    {
         IERC20(p.tokenIn).approve(PCS_V3_ROUTER, 0);
         IERC20(p.tokenIn).approve(PCS_V3_ROUTER, p.amountIn);
 
@@ -367,7 +376,7 @@ contract SniperSwapExecutor is Ownable {
     function _payTipNative(address builder) internal {
         uint256 tipWei = msg.value;
         if (tipWei == 0) return;
-        (bool ok, ) = builder.call{value: tipWei}("");
+        (bool ok,) = builder.call{value: tipWei}("");
         require(ok, "TipFail");
         emit BuilderTipped(builder, tipWei);
     }
@@ -379,10 +388,8 @@ contract SniperSwapExecutor is Ownable {
     }
 
     function sweepNative(address to, uint256 amount) external onlyOwner {
-        (bool ok, ) = to.call{value: amount}("");
+        (bool ok,) = to.call{value: amount}("");
         require(ok, "NativeSendFail");
         emit SweptNative(to, amount);
     }
 }
-
-
