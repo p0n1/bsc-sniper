@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ethereum/go-ethereum/accounts/abi"
 	gethcommon "github.com/ethereum/go-ethereum/common"
 	gethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -95,7 +94,7 @@ func (e *simpleErr) Error() string { return e.s }
 // BuildSniperBuyRaw builds and signs a transaction to call the SniperSwapExecutor with either
 // executeV3BuyMaxUnderPriceAndTip (auto mode) or executeV3ExactInputSingleAndTip (single mode).
 func BuildSniperBuyRaw(ctx context.Context, ethCl *ethclient.Client, chainID uint64, privKeyHex string, executor gethcommon.Address,
-	abiParsed abi.ABI, useAuto bool, tokenIn, tokenOut gethcommon.Address, v3Fee uint64, tipWei string,
+	useAuto bool, tokenIn, tokenOut gethcommon.Address, v3Fee uint64, tipWei string,
 	puissantOrOtherBuilder gethcommon.Address, targetMaxInPerOutPriceX18 string, maxIterations uint64, testValue string, minTradeAmountWei string, gasPriceOverrideWei string) (string, uint64, *gethtypes.Transaction, error) {
 	if !strings.HasPrefix(privKeyHex, "0x") {
 		privKeyHex = "0x" + privKeyHex
@@ -175,7 +174,7 @@ func BuildSniperBuyRaw(ctx context.Context, ethCl *ethclient.Client, chainID uin
 			MinTradeAmountWei:         UintStr(minTradeAmountWei),
 		}
 		var err error
-		calldata, err = abiParsed.Pack("executeV3BuyMaxUnderPriceAndTip", p)
+		calldata, err = SniperExecutorABI.Pack("executeV3BuyMaxUnderPriceAndTip", p)
 		if err != nil {
 			return "", 0, nil, err
 		}
@@ -192,7 +191,7 @@ func BuildSniperBuyRaw(ctx context.Context, ethCl *ethclient.Client, chainID uin
 			Builder:           puissantOrOtherBuilder,
 		}
 		var err error
-		calldata, err = abiParsed.Pack("executeV3ExactInputSingleAndTip", p)
+		calldata, err = SniperExecutorABI.Pack("executeV3ExactInputSingleAndTip", p)
 		if err != nil {
 			return "", 0, nil, err
 		}
