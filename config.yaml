@@ -1,0 +1,65 @@
+# --- Runtime endpoints ---
+ws_url: ws://192.168.50.128:10546
+rpc_url: http://192.168.50.128:10545
+
+# Puissant builder (primary)
+builder_url: https://puissant-builder.48.club
+
+# Optional: BlockRazor builder. Leave empty to disable
+blockrazor_url: ""
+blockrazor_token: ""
+
+# --- Logging ---
+log_level: info   # trace|debug|info|warn|error|crit
+log_format: text  # text|json
+
+# --- Worker pool for pending tx processing ---
+workers: 0        # 0 = auto
+worker_queue: 0   # 0 = auto
+
+# --- Sniper behavior ---
+bundle_on_detect: true
+send_test: false
+
+# Private keys, Use environment variables for private keys
+private_key: ""
+sp_private_key: ""   # Optional 48SP key for Puissant signing
+
+# Chain and gas
+chain_id: 56
+# legacy gas price override (wei). Leave empty to let node suggest, or set explicitly
+gas_price_wei: "100000000"
+
+# --- Contract + swap params ---
+executor_address: 0x6fd84e0C9fD393Fb9b634A1be4aEa5b3269a72f4
+
+# Tip recipients per builder
+puissant_builder_addr: 0x4848489f0b2BEdd788c696e2D79b6b69D7484848
+blockrazor_builder_addr: 0x1266C6bE60392A8Ff346E8d5ECCd3E69dD9c5F20
+
+# Swap route defaults (WBNB -> USDT on BSC mainnet)
+token_in: 0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c
+token_out: 0x55d398326f99059fF775485246999027B3197955
+v3_fee: 500
+
+# Native tip to include with the executor call (wei)
+tip_wei: "10000"
+
+# Auto-under-price execution parameters
+use_auto_under: true
+# Max average execution price: amountIn*1e18/amountOut
+# 0.0012 in 1e18 terms as a conservative placeholder
+target_max_in_per_out_price_x18: "1200000000000000"
+max_iterations: 6
+min_trade_amount_wei: "10000000000000"
+
+# --- Optional test bundle on startup ---
+# Only used when send_test: true
+test_to: 0x000000000000000000000000000000000000dEaD
+test_value_wei: "0"
+
+# --- PancakeSwap addresses (optional) ---
+# Leave empty to let the app populate sensible defaults for chain_id
+pcs_v2_routers: ""
+pcs_v3_npms: ""
+pcs_v3_routers: ""

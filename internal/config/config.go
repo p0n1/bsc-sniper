@@ -1,123 +1,126 @@
 package config
 
 import (
-	"flag"
-	"math/big"
 	"os"
 	"strings"
+
+	kyaml "github.com/knadh/koanf/parsers/yaml"
+	kconfmap "github.com/knadh/koanf/providers/confmap"
+	kfile "github.com/knadh/koanf/providers/file"
+	"github.com/knadh/koanf/v2"
 )
 
-// Config holds application configuration derived from environment variables and flags.
+// Config holds application configuration loaded from a YAML file.
 type Config struct {
-	WSURL          string
-	RPCURL         string
-	BuilderURL     string
-	PCSV2Routers   string
-	PCSV3NPMs      string
-	PCSV3Routers   string
-	TestTo         string
-	TestValue      string
-	PrivKeyHex     string
-	SPKeyHex       string
-	ChainID        uint64
-	GasPriceWei    string
-	SendTest       bool
-	BundleOnDetect bool
-	LogLevel       string
-	LogFormat      string
-	WorkerCount    int
-	WorkerQueue    int
+	WSURL          string `koanf:"ws_url"`
+	RPCURL         string `koanf:"rpc_url"`
+	BuilderURL     string `koanf:"builder_url"`
+	PCSV2Routers   string `koanf:"pcs_v2_routers"`
+	PCSV3NPMs      string `koanf:"pcs_v3_npms"`
+	PCSV3Routers   string `koanf:"pcs_v3_routers"`
+	TestTo         string `koanf:"test_to"`
+	TestValue      string `koanf:"test_value_wei"`
+	PrivKeyHex     string `koanf:"private_key"`
+	SPKeyHex       string `koanf:"sp_private_key"`
+	ChainID        uint64 `koanf:"chain_id"`
+	GasPriceWei    string `koanf:"gas_price_wei"`
+	SendTest       bool   `koanf:"send_test"`
+	BundleOnDetect bool   `koanf:"bundle_on_detect"`
+	LogLevel       string `koanf:"log_level"`
+	LogFormat      string `koanf:"log_format"`
+	WorkerCount    int    `koanf:"workers"`
+	WorkerQueue    int    `koanf:"worker_queue"`
 
 	// BlockRazor builder
-	BlockRazorURL   string
-	BlockRazorToken string
+	BlockRazorURL   string `koanf:"blockrazor_url"`
+	BlockRazorToken string `koanf:"blockrazor_token"`
 
 	// Sniper executor + swap params (flexible; keep test defaults externally)
-	ExecutorAddr              string
-	TokenIn                   string
-	TokenOut                  string
-	V3Fee                     uint64
-	TipWei                    string
-	UseAutoUnder              bool
-	TargetMaxInPerOutPriceX18 string
-	MaxIterations             uint64
-	MinTradeAmountWei         string
+	ExecutorAddr              string `koanf:"executor_address"`
+	TokenIn                   string `koanf:"token_in"`
+	TokenOut                  string `koanf:"token_out"`
+	V3Fee                     uint64 `koanf:"v3_fee"`
+	TipWei                    string `koanf:"tip_wei"`
+	UseAutoUnder              bool   `koanf:"use_auto_under"`
+	TargetMaxInPerOutPriceX18 string `koanf:"target_max_in_per_out_price_x18"`
+	MaxIterations             uint64 `koanf:"max_iterations"`
+	MinTradeAmountWei         string `koanf:"min_trade_amount_wei"`
 
 	// Per-builder tip recipient addresses
-	PuissantBuilderAddr   string
-	BlockRazorBuilderAddr string
+	PuissantBuilderAddr   string `koanf:"puissant_builder_addr"`
+	BlockRazorBuilderAddr string `koanf:"blockrazor_builder_addr"`
 }
 
-// Parse reads environment defaults, binds CLI flags, applies sensible defaults, and returns Config.
+// Parse loads configuration from a YAML file, applying sensible defaults.
 func Parse() *Config {
-	cfg := &Config{
-		WSURL:                     getenvDefault("WS_URL", ""),
-		RPCURL:                    getenvDefault("RPC_URL", ""),
-		BuilderURL:                getenvDefault("BUILDER_URL", "https://puissant-builder.48.club"),
-		PCSV2Routers:              getenvDefault("PCS_V2_ROUTERS", ""),
-		PCSV3NPMs:                 getenvDefault("PCS_V3_NPMS", ""),
-		PCSV3Routers:              getenvDefault("PCS_V3_ROUTERS", ""),
-		TestTo:                    getenvDefault("TEST_TO", ""),
-		TestValue:                 getenvDefault("TEST_VALUE_WEI", "0"),
-		PrivKeyHex:                getenvDefault("PRIVATE_KEY", ""),
-		SPKeyHex:                  getenvDefault("SP_PRIVATE_KEY", ""),
-		ChainID:                   getenvUint64Default("CHAIN_ID", 56),
-		GasPriceWei:               getenvDefault("GAS_PRICE_WEI", "100000000"),
-		SendTest:                  getenvBoolDefault("SEND_TEST", false),
-		BundleOnDetect:            getenvBoolDefault("BUNDLE_ON_DETECT", true),
-		BlockRazorURL:             getenvDefault("BLOCKRAZOR_URL", "https://rpc.blockrazor.builders"),
-		BlockRazorToken:           getenvDefault("BLOCKRAZOR_TOKEN", "GEdD5mP4O4HIgti72JC1Cx72DTNfmrrGtjg7gJO2Lfj8nwg7xBCySvG1opkDsFxVS3YTY1163EpRhoHfG3WkORlffJO9JtUp"),
-		LogLevel:                  getenvDefault("LOG_LEVEL", "info"),
-		LogFormat:                 getenvDefault("LOG_FORMAT", "text"),
-		WorkerCount:               int(getenvUint64Default("WORKERS", 0)),
-		WorkerQueue:               int(getenvUint64Default("WORKER_QUEUE", 0)),
-		ExecutorAddr:              getenvDefault("EXECUTOR_ADDRESS", "0x6fd84e0C9fD393Fb9b634A1be4aEa5b3269a72f4"),
-		TokenIn:                   getenvDefault("TOKEN_IN", "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c"),
-		TokenOut:                  getenvDefault("TOKEN_OUT", "0x55d398326f99059fF775485246999027B3197955"),
-		V3Fee:                     getenvUint64Default("V3_FEE", 500),
-		TipWei:                    getenvDefault("TIP_WEI", "10000"),
-		UseAutoUnder:              getenvBoolDefault("USE_AUTO_UNDER", true),
-		TargetMaxInPerOutPriceX18: getenvDefault("TARGET_MAX_IN_PER_OUT_PRICE_X18", "1200000000000000"),
-		MaxIterations:             getenvUint64Default("MAX_ITERATIONS", 6),
-		MinTradeAmountWei:         getenvDefault("MIN_TRADE_AMOUNT_WEI", "10000000000000"),
-		PuissantBuilderAddr:       getenvDefault("PUISSANT_BUILDER_ADDR", "0x4848489f0b2BEdd788c696e2D79b6b69D7484848"),
-		BlockRazorBuilderAddr:     getenvDefault("BLOCKRAZOR_BUILDER_ADDR", "0x1266C6bE60392A8Ff346E8d5ECCd3E69dD9c5F20"),
+	// Defaults via confmap. YAML overrides these.
+	k := koanf.New(".")
+
+	defaults := map[string]interface{}{
+		"ws_url":                          "",
+		"rpc_url":                         "",
+		"builder_url":                     "https://puissant-builder.48.club",
+		"pcs_v2_routers":                  "",
+		"pcs_v3_npms":                     "",
+		"pcs_v3_routers":                  "",
+		"test_to":                         "",
+		"test_value_wei":                  "0",
+		"private_key":                     "",
+		"sp_private_key":                  "",
+		"chain_id":                        uint64(56),
+		"gas_price_wei":                   "100000000",
+		"send_test":                       false,
+		"bundle_on_detect":                true,
+		"blockrazor_url":                  "https://rpc.blockrazor.builders",
+		"blockrazor_token":                "GEdD5mP4O4HIgti72JC1Cx72DTNfmrrGtjg7gJO2Lfj8nwg7xBCySvG1opkDsFxVS3YTY1163EpRhoHfG3WkORlffJO9JtUp",
+		"log_level":                       "info",
+		"log_format":                      "text",
+		"workers":                         0,
+		"worker_queue":                    0,
+		"executor_address":                "0x6fd84e0C9fD393Fb9b634A1be4aEa5b3269a72f4",
+		"token_in":                        "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+		"token_out":                       "0x55d398326f99059fF775485246999027B3197955",
+		"v3_fee":                          uint64(500),
+		"tip_wei":                         "10000",
+		"use_auto_under":                  true,
+		"target_max_in_per_out_price_x18": "1200000000000000",
+		"max_iterations":                  uint64(6),
+		"min_trade_amount_wei":            "10000000000000",
+		"puissant_builder_addr":           "0x4848489f0b2BEdd788c696e2D79b6b69D7484848",
+		"blockrazor_builder_addr":         "0x1266C6bE60392A8Ff346E8d5ECCd3E69dD9c5F20",
+	}
+	_ = k.Load(kconfmap.Provider(defaults, "."), nil)
+
+	// Try loading from common YAML paths. First found wins.
+	var candidates = []string{
+		"config.yaml",
+		"sniper.yaml",
+		"config/sniper.yaml",
+	}
+	for _, p := range candidates {
+		if _, err := os.Stat(p); err == nil {
+			if err := k.Load(kfile.Provider(p), kyaml.Parser()); err == nil {
+				break
+			}
+		}
 	}
 
-	flag.StringVar(&cfg.WSURL, "ws", cfg.WSURL, "WebSocket endpoint for mempool watcher")
-	flag.StringVar(&cfg.RPCURL, "rpc", cfg.RPCURL, "HTTP RPC endpoint for building tx")
-	flag.StringVar(&cfg.BuilderURL, "builder", cfg.BuilderURL, "Puissant Builder JSON-RPC URL")
-	flag.StringVar(&cfg.BlockRazorURL, "builder.blockrazor", cfg.BlockRazorURL, "BlockRazor Builder JSON-RPC URL (optional)")
-	flag.StringVar(&cfg.BlockRazorToken, "builder.blockrazor.token", cfg.BlockRazorToken, "BlockRazor authorization token (optional)")
-	flag.StringVar(&cfg.PCSV2Routers, "pcs.v2.routers", cfg.PCSV2Routers, "CSV PCS V2 routers")
-	flag.StringVar(&cfg.PCSV3NPMs, "pcs.v3.npms", cfg.PCSV3NPMs, "CSV PCS V3 NPMs")
-	flag.StringVar(&cfg.PCSV3Routers, "pcs.v3.routers", cfg.PCSV3Routers, "CSV PCS V3 routers")
-	flag.StringVar(&cfg.TestTo, "test.to", cfg.TestTo, "Recipient for test transfer")
-	flag.StringVar(&cfg.TestValue, "test.value", cfg.TestValue, "Wei amount for test transfer")
-	flag.StringVar(&cfg.PrivKeyHex, "key", cfg.PrivKeyHex, "Private key for signing test transfer")
-	flag.StringVar(&cfg.SPKeyHex, "sp.key", cfg.SPKeyHex, "48SoulPoint member private key (optional)")
-	flag.Uint64Var(&cfg.ChainID, "chain", cfg.ChainID, "Chain ID for signing (56 mainnet)")
-	flag.StringVar(&cfg.GasPriceWei, "gas.price.wei", cfg.GasPriceWei, "Override gas price in wei (legacy)")
-	flag.BoolVar(&cfg.SendTest, "send-test", cfg.SendTest, "If true, send a test transfer via bundle on startup")
-	flag.BoolVar(&cfg.BundleOnDetect, "bundle-on-detect", cfg.BundleOnDetect, "If true, on detected target tx, send [target, test] bundle")
-	flag.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "log level: trace|debug|info|warn|error|crit")
-	flag.StringVar(&cfg.LogFormat, "log-format", cfg.LogFormat, "log format: text|json")
-	flag.IntVar(&cfg.WorkerCount, "workers", cfg.WorkerCount, "number of worker goroutines for pending tx processing (0=auto)")
-	flag.IntVar(&cfg.WorkerQueue, "worker-queue", cfg.WorkerQueue, "queue capacity for pending tx processing jobs (0=auto)")
-	flag.StringVar(&cfg.ExecutorAddr, "executor", cfg.ExecutorAddr, "SniperSwapExecutor contract address")
-	flag.StringVar(&cfg.TokenIn, "token.in", cfg.TokenIn, "tokenIn address (WBNB for tests)")
-	flag.StringVar(&cfg.TokenOut, "token.out", cfg.TokenOut, "tokenOut address (USDT for tests)")
-	flag.Uint64Var(&cfg.V3Fee, "v3.fee", cfg.V3Fee, "V3 pool fee tier (e.g. 500)")
-	flag.StringVar(&cfg.TipWei, "tip.wei", cfg.TipWei, "Native tip in wei to pass with call")
-	flag.BoolVar(&cfg.UseAutoUnder, "use.auto", cfg.UseAutoUnder, "Use executeV3BuyMaxUnderPriceAndTip when true; else single swap")
-	flag.StringVar(&cfg.TargetMaxInPerOutPriceX18, "price.maxInPerOut.x18", cfg.TargetMaxInPerOutPriceX18, "Max avg execution price: amountIn*1e18/amountOut")
-	flag.Uint64Var(&cfg.MaxIterations, "price.iter", cfg.MaxIterations, "Max iterations for binary search (0=default)")
-	flag.StringVar(&cfg.MinTradeAmountWei, "min.trade.amount.wei", cfg.MinTradeAmountWei, "Min trade amount in wei")
-	flag.StringVar(&cfg.PuissantBuilderAddr, "tip.puissant", cfg.PuissantBuilderAddr, "Tip recipient address for Puissant")
-	flag.StringVar(&cfg.BlockRazorBuilderAddr, "tip.blockrazor", cfg.BlockRazorBuilderAddr, "Tip recipient address for BlockRazor")
-	flag.Parse()
+	cfg := new(Config)
+	if err := k.Unmarshal("", cfg); err != nil {
+		// On unmarshal error, still return defaults-based config
+		cfg = &Config{}
+		_ = k.Unmarshal("", cfg)
+	}
 
-	// Populate defaults for PCS addresses when not provided
+	// Override sensitive fields from environment when present.
+	if v := strings.TrimSpace(os.Getenv("PRIVATE_KEY")); v != "" {
+		cfg.PrivKeyHex = v
+	}
+	if v := strings.TrimSpace(os.Getenv("SP_PRIVATE_KEY")); v != "" {
+		cfg.SPKeyHex = v
+	}
+
+	// Populate defaults for PCS addresses when not provided (depends on ChainID)
 	if strings.TrimSpace(cfg.PCSV2Routers) == "" {
 		cfg.PCSV2Routers = defaultPCSV2RoutersCSV(cfg.ChainID)
 	}
@@ -156,32 +159,4 @@ func defaultPCSV3CSV(chainID uint64) (string, string) {
 	}
 	// Unknown/varies on testnet; keep empty to force explicit config
 	return "", ""
-}
-
-func getenvDefault(key, def string) string {
-	v := os.Getenv(key)
-	if v == "" {
-		return def
-	}
-	return v
-}
-
-func getenvUint64Default(key string, def uint64) uint64 {
-	v := os.Getenv(key)
-	if v == "" {
-		return def
-	}
-	if n, ok := new(big.Int).SetString(v, 10); ok {
-		return n.Uint64()
-	}
-	return def
-}
-
-func getenvBoolDefault(key string, def bool) bool {
-	v := os.Getenv(key)
-	if v == "" {
-		return def
-	}
-	lv := strings.ToLower(strings.TrimSpace(v))
-	return lv == "1" || lv == "true" || lv == "yes"
 }
